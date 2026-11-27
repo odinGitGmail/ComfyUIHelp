@@ -1,13 +1,12 @@
 # ComfyUIHelp
 
 <p align="center">
-  <a href="https://gitee.com/odinsam/comfy-uihelp/stargazers"><img src="https://gitee.com/odinsam/comfy-uihelp/badge/star.svg?theme=gvp" alt="star"/></a>
-  <a href="https://gitee.com/odinsam/comfy-uihelp/members"><img src="https://gitee.com/odinsam/comfy-uihelp/badge/fork.svg?theme=gvp" alt="fork"/></a>
-  <a href="https://gitee.com/odinsam/comfy-uihelp/releases"><img src="https://img.shields.io/badge/release-v0.1.5-blue?style=flat-square" alt="release"/></a>
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"/>
-  <img src="https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white" alt="PySide6"/>
-  <a href="https://gitee.com/odinsam/comfy-uihelp/releases"><img src="https://img.shields.io/badge/Windows-x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows"/></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="MIT"/></a>
+  <a href="https://gitee.com/odinsam/comfy-uihelp"><img src="https://img.shields.io/badge/Gitee-comfy--uihelp-C71D23?style=for-the-badge&logo=gitee&logoColor=white" alt="Gitee"/></a>
+  <a href="https://gitee.com/odinsam/comfy-uihelp/releases"><img src="https://img.shields.io/badge/Release-v0.1.5-1488CC?style=for-the-badge" alt="Release"/></a>
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python"/>
+  <img src="https://img.shields.io/badge/PySide6-2CDE71?style=for-the-badge&logo=qt&logoColor=white" alt="PySide6"/>
+  <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"/>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F7DF1E?style=for-the-badge&logo=opensourceinitiative&logoColor=black" alt="MIT"/></a>
 </p>
 
 面向 [ComfyUI](https://github.com/comfyanonymous/ComfyUI) 用户的本地小工具：用短名/好记名管理模型文件，分享工作流时再自动还原成原文件名。
