@@ -1,8 +1,20 @@
 # Changelog
 
+## 0.1.5 — 2026-11-28
+
+- 新增 `tools/publish_win.py`：打包 Windows zip 到 `publish/win/`
+- 新增根目录 `publish.ps1` 一键打包
+- 打包后 `settings.json` 与 exe 同目录；不区分 ARM/AMD，仅打当前机架构一份
+
+## 0.1.4 — 2026-11-28
+
+- 取消 `bin` 作为配置目录；`settings.json` 改回工具根目录且不随仓库分发
+- 首次运行若无 `settings.json`，强制弹出设置；取消则退出
+- 兼容迁移：若仅存在旧版 `bin/settings.json` 会自动复制到根目录
+
 ## 0.1.3 — 2026-11-28
 
-- 设置文件改为保存在 `bin/settings.json`
+- 设置文件改为保存在 `bin/settings.json`（已废弃）
 
 ## 0.1.2 — 2026-11-28
 

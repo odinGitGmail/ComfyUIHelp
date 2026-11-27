@@ -1,4 +1,4 @@
-# ComfyHelp
+# ComfyUIHelp
 
 ComfyUI 模型/资源改名映射与工作流分享工具。
 
@@ -7,10 +7,9 @@ ComfyUI 模型/资源改名映射与工作流分享工具。
 | 路径 | 说明 |
 |------|------|
 | `src/` | 源码 |
-| `bin/` | 安装后的程序文件 |
-| `publish/` | zip 发布包 |
-| `bin/settings.json` | 运行后生成，工具设置 |
-| `name_map.json` | 运行后生成，原名↔改名映射（工具根目录） |
+| `publish/win/` | Windows 发布 zip（一份即可，不区分 ARM/AMD） |
+| `settings.json` | 首次运行设置后生成（不入库） |
+| `name_map.json` | 运行后生成的原名↔改名映射（不入库） |
 
 ## 功能
 
@@ -23,6 +22,23 @@ ComfyUI 模型/资源改名映射与工作流分享工具。
 pip install -r requirements.txt
 python src/main.py
 ```
+
+首次运行若没有 `settings.json`，会先弹出设置窗口；取消则退出程序。
+
+## 打包（Windows）
+
+```powershell
+.\publish.ps1
+```
+
+或：
+
+```bash
+pip install -r requirements.txt pyinstaller
+python tools/publish_win.py
+```
+
+产物：`publish/win/ComfyUIHelp-<版本>-win.zip`。
 
 ## 设置项
 

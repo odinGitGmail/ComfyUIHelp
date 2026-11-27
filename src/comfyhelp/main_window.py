@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .config import list_model_types, load_settings, save_settings
+from .config import list_model_types, load_settings, save_settings, settings_file_exists
 from .file_ops import cut_rename_all, open_in_file_manager
 from .mapping import MapEntry, load_mapping, save_mapping, upsert_entries
 from .paths import workflows_dir
@@ -33,7 +33,7 @@ from .workflow import load_workflow, make_share_filename, restore_original_names
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("ComfyHelp")
+        self.setWindowTitle("ComfyUIHelp")
         self.resize(960, 640)
 
         self.settings = load_settings()
@@ -46,6 +46,31 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._reload_types()
         self._update_status()
+
+    def ensure_settings_ready(self) -> bool:
+        """
+        若尚无 settings.json，强制弹出设置；取消则返回 False（应退出程序）。
+        确定并写文件后返回 True。
+        """
+        if settings_file_exists():
+            self.settings = load_settings()
+            self._reload_types()
+            self._update_status()
+            return True
+
+        QMessageBox.information(
+            self,
+            "首次运行",
+            "未找到 settings.json，请先完成目录设置。\n设置将保存在工具根目录。",
+        )
+        dlg = SettingsDialog(self.settings, self, first_run=True)
+        if not dlg.exec():
+            return False
+        self.settings = dlg.result_settings()
+        save_settings(self.settings)
+        self._reload_types()
+        self._update_status()
+        return True
 
     def _build_menu(self) -> None:
         menu = self.menuBar()
@@ -168,7 +193,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "关于",
-            "ComfyHelp 0.1.2\nComfyUI 模型改名映射与工作流分享工具",
+            "ComfyUIHelp 0.1.5\nComfyUI 模型改名映射与工作流分享工具",
         )
 
     def open_settings(self) -> None:
@@ -178,6 +203,7 @@ class MainWindow(QMainWindow):
             save_settings(self.settings)
             self._reload_types()
             self._update_status()
+
 
     def _reload_types(self) -> None:
         self._persist_current_type()

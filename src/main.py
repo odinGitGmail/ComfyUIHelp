@@ -1,4 +1,4 @@
-"""ComfyHelp 启动入口。"""
+"""ComfyUIHelp 启动入口。"""
 
 from __future__ import annotations
 
@@ -17,8 +17,11 @@ from comfyhelp.main_window import MainWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("ComfyHelp")
+    app.setApplicationName("ComfyUIHelp")
     window = MainWindow()
+    # 无 settings.json 时必须先设置，取消则退出
+    if not window.ensure_settings_ready():
+        return 0
     window.show()
     return app.exec()
 

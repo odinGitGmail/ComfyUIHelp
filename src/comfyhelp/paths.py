@@ -1,23 +1,31 @@
 """工具根目录与常用路径。"""
 
+from __future__ import annotations
+
+import sys
 from pathlib import Path
 
 
 def tool_root() -> Path:
-    """返回仓库/工具根目录（含 src、bin、publish）。"""
+    """
+    返回工具根目录（settings.json / name_map.json 所在处）。
+    - 开发：仓库根（src 的上一级）
+    - PyInstaller 打包：可执行文件所在目录
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
     # src/comfyhelp/paths.py -> parents[2] == 工具根
     return Path(__file__).resolve().parents[2]
 
 
-def bin_dir() -> Path:
-    """安装目录：设置等运行时文件放这里。"""
-    path = tool_root() / "bin"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 def settings_path() -> Path:
-    return bin_dir() / "settings.json"
+    """设置文件：由用户首次配置后生成，不随仓库分发。"""
+    return tool_root() / "settings.json"
+
+
+def legacy_settings_path() -> Path:
+    """旧版路径（bin/settings.json），仅用于迁移。"""
+    return tool_root() / "bin" / "settings.json"
 
 
 def name_map_path() -> Path:

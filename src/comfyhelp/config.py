@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .paths import settings_path
+from .paths import legacy_settings_path, settings_path
 
 
 @dataclass
@@ -15,8 +16,29 @@ class AppSettings:
     comfyui_dir: str = ""
     share_dir: str = ""
 
+    def is_complete(self) -> bool:
+        return bool(self.download_dir and self.comfyui_dir and self.share_dir)
+
+
+def migrate_legacy_settings_if_needed() -> None:
+    """若根目录尚无 settings.json，但旧 bin 下有，则迁移一次。"""
+    current = settings_path()
+    legacy = legacy_settings_path()
+    if current.exists() or not legacy.is_file():
+        return
+    try:
+        shutil.copy2(legacy, current)
+    except OSError:
+        return
+
+
+def settings_file_exists() -> bool:
+    migrate_legacy_settings_if_needed()
+    return settings_path().exists()
+
 
 def load_settings() -> AppSettings:
+    migrate_legacy_settings_if_needed()
     path = settings_path()
     if not path.exists():
         return AppSettings()

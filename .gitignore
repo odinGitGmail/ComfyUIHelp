@@ -136,3 +136,18 @@ dmypy.json
 
 # Cython debug symbols
 cython_debug/
+
+# 本地运行时文件（不随仓库分发）
+settings.json
+name_map.json
+bin/
+
+# 打包中间产物与发布 zip（zip 仅上传 Gitee Release，不进仓库）
+build/
+publish/**/*.zip
+publish/win/
+publish/mac/
+publish/linux/
+
+# 本地分享输出（若放在仓库内）
+ShareWorkflow/

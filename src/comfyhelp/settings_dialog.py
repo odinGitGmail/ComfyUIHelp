@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
@@ -17,11 +18,18 @@ from .config import AppSettings
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: AppSettings, parent=None) -> None:
+    def __init__(
+        self,
+        settings: AppSettings,
+        parent=None,
+        *,
+        first_run: bool = False,
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("设置")
+        self.setWindowTitle("首次运行设置" if first_run else "设置")
         self.setMinimumWidth(560)
         self._settings = settings
+        self._first_run = first_run
 
         self.download_edit = QLineEdit(settings.download_dir)
         self.comfyui_edit = QLineEdit(settings.comfyui_dir)
@@ -37,7 +45,7 @@ class SettingsDialog(QDialog):
         )
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("确定")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
@@ -64,3 +72,10 @@ class SettingsDialog(QDialog):
             comfyui_dir=self.comfyui_edit.text().strip(),
             share_dir=self.share_edit.text().strip(),
         )
+
+    def _on_accept(self) -> None:
+        result = self.result_settings()
+        if not result.is_complete():
+            QMessageBox.warning(self, "提示", "请完整填写下载目录、ComfyUI 目录和分享工作流目录。")
+            return
+        self.accept()
