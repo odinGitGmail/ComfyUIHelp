@@ -1,4 +1,4 @@
-# ComfyUIHelp
+<h1 align="center">ComfyUIHelp</h1>
 
 <p align="center">
   <a href="https://gitee.com/odinsam/comfy-uihelp"><img src="https://img.shields.io/badge/Gitee-comfy--uihelp-C71D23?style=for-the-badge&logo=gitee&logoColor=white" alt="Gitee"/></a>
