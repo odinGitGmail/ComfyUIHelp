@@ -58,6 +58,58 @@ def cut_rename_one(
     return MoveResult(True, entry, "完成", source=source, destination=dest)
 
 
+def cut_to_destination(
+    download_dir: Path,
+    dest: Path,
+    root: Path,
+    entry: MapEntry,
+) -> MoveResult:
+    """按原名从下载目录剪切到 dest。dest 必须位于 root 之内。"""
+    original = entry.original.strip()
+    if not original:
+        return MoveResult(False, entry, "原名为空")
+    source = download_dir / original
+    if not source.is_file():
+        return MoveResult(False, entry, f"下载目录未找到文件：{original}", source=source)
+
+    try:
+        dest_resolved = dest.resolve()
+        root_resolved = root.resolve()
+        dest_resolved.relative_to(root_resolved)
+    except ValueError:
+        return MoveResult(False, entry, "目标路径超出所选根目录", source=source, destination=dest)
+
+    if dest_resolved.exists():
+        return MoveResult(False, entry, f"目标已存在：{dest_resolved}", source=source, destination=dest_resolved)
+
+    try:
+        dest_resolved.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(dest_resolved))
+    except OSError as exc:
+        return MoveResult(False, entry, f"移动失败：{exc}", source=source, destination=dest_resolved)
+    return MoveResult(True, entry, "完成", source=source, destination=dest_resolved)
+
+
+def move_existing_file(source: Path, dest: Path, root: Path, entry: MapEntry) -> MoveResult:
+    """把已经在磁盘上的文件剪切到 dest。dest 必须位于 root 之内。"""
+    if not source.is_file():
+        return MoveResult(False, entry, f"内部未找到文件：{source}", source=source)
+    try:
+        dest_resolved = dest.resolve()
+        root_resolved = root.resolve()
+        dest_resolved.relative_to(root_resolved)
+    except ValueError:
+        return MoveResult(False, entry, "目标路径超出所选根目录", source=source, destination=dest)
+    if dest_resolved.exists():
+        return MoveResult(False, entry, f"目标已存在：{dest_resolved}", source=source, destination=dest_resolved)
+    try:
+        dest_resolved.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(dest_resolved))
+    except OSError as exc:
+        return MoveResult(False, entry, f"移动失败：{exc}", source=source, destination=dest_resolved)
+    return MoveResult(True, entry, "完成", source=source, destination=dest_resolved)
+
+
 def cut_rename_all(
     download_dir: str | Path,
     comfyui_dir: str | Path,

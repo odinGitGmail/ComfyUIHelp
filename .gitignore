@@ -140,6 +140,7 @@ cython_debug/
 # 本地运行时文件（不随仓库分发）
 settings.json
 name_map.json
+local.json
 bin/
 
 # 打包中间产物与发布 zip（zip 仅上传 Gitee Release，不进仓库）

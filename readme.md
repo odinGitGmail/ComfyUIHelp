@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://gitee.com/odinsam/comfy-uihelp"><img src="https://img.shields.io/badge/Gitee-comfy--uihelp-C71D23?style=for-the-badge&logo=gitee&logoColor=white" alt="Gitee"/></a>
-  <a href="https://gitee.com/odinsam/comfy-uihelp/releases"><img src="https://img.shields.io/badge/Release-v0.1.5-1488CC?style=for-the-badge" alt="Release"/></a>
+  <a href="https://gitee.com/odinsam/comfy-uihelp/releases"><img src="https://img.shields.io/badge/Release-v0.4.0-1488CC?style=for-the-badge" alt="Release"/></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python"/>
   <img src="https://img.shields.io/badge/PySide6-2CDE71?style=for-the-badge&logo=qt&logoColor=white" alt="PySide6"/>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"/>
@@ -17,10 +17,12 @@
 
 | 功能 | 说明 |
 |------|------|
-| 改名入库 | 按 `models` 下全部分类（checkpoints、loras、vae…）登记原名与修改名；确定后从下载目录剪切到对应目录，并写入映射 |
-| 路径改名 | 修改名可写成 `xxx/xxx/name.safetensors`，目标文件夹不存在会自动创建 |
+| 改名入库 | 从下载目录按原名剪切到内部 `models`，或剪切到某一条外部模型库，并写入映射。详见 [外部模型库](docs/external-models.md) |
+| 修改映射 | 「文件 → 修改映射」可改记录。勾选后可批量删除，并选择是否同时删除模型文件。详见 [外部模型库](docs/external-models.md#修改映射) |
 | 分享工作流 | 选择本地工作流 JSON，按映射把短名（含路径）还原为原名，**另存**到分享目录，不覆盖原文件 |
-| 首次设置 | 无配置文件时启动即引导填写目录 |
+| 首次设置 | 无配置文件时启动即引导填写目录。外部库可以以后再加 |
+| 检查缺少模型 | 打开工作流后检查内部和外部库，模糊匹配勾选写回；免登录公开直链可双击用浏览器打开 |
+| 模型搜索下载 | 「文件 → 模型搜索下载」按完整文件名严格匹配公开直链 |
 
 ## 下载（推荐）
 
@@ -33,9 +35,9 @@
 
 1. 解压 zip  
 2. 双击 `ComfyUIHelp.exe`  
-3. 首次运行填写：下载目录、ComfyUI 目录、分享工作流目录  
+3. 首次运行填写：下载目录、ComfyUI 目录、分享工作流目录。外部模型库可以在设置里稍后添加  
 
-> 配置会生成在 exe 同目录的 `settings.json`，属于本机文件，不要提交到 Git。
+> `settings.json`、`name_map.json`、`local.json` 生成在 exe 同目录，属于本机文件，不要提交到 Git。
 
 当前发布包为 **Windows x64**。
 
@@ -53,15 +55,35 @@ python src/main.py
 ### 设置项
 
 - **下载目录**：大文件下载位置；「确定」时按**原名**在此查找并剪切  
-- **ComfyUI 目录**：用于定位 `models/`，以及工作流目录 `user/default/workflows`  
+- **ComfyUI 目录**：用于定位内部 `models/`，以及工作流目录 `user/default/workflows`。启动时读取这里的 `folder_paths.py`，决定官方类型目录  
 - **分享工作流目录**：分享另存的目标目录  
+- **外部模型库**：可添加多条。每条在添加时选定「官方」或「comfyHelp」，确定后不能再改。记录在 `local.json`  
 
-### 改名入库
+ComfyUI 自己的下载仍进内部 `models`。要挪到外部库时，用菜单「文件 → 内部模型移到外部」：界面与改名入库相同，剪切目标固定为某一条外部库。
 
-1. 选择模型类型（来自 `ComfyUI/models` 子目录）  
-2. 将文件拖入表格（**只读取文件名**，不会立刻移动文件）  
-3. 编辑「修改名」（可含相对路径）  
-4. 可切换多个类型分别登记，点一次「确定」会处理**全部类型**的条目  
+窗口右侧是操作日志。路径被改写、建目录、更新 yaml 这类操作会写在这里。
+
+### 改名入库与修改映射
+
+一次确定只剪切到一个位置：内部 `models`，或列表中的某一条外部库。
+
+- **内部、官方外部库**：先选类型，修改名是该类型目录里的相对路径。  
+- **comfyHelp**：修改名必须是 `架构名/官方类型名/后续路径`，例如 `SDXL/checkpoints/pony/xxx.safetensors`。`SDXL/pony/checkpoints/...` 会标红。`shared/类型/文件名` 用于共享目录。  
+
+你这套 ComfyUI 若把 `unet` 登记成 `diffusion_models` 的旧目录，路径里写 `unet` 也会剪切到 `diffusion_models`。别人的 ComfyUI 版本不同，以他机器上的 `folder_paths.py` 为准。
+
+同类型、同原名已经在映射里时，视为装过，不能再装一份。目标路径上已有文件时，可以改路径或忽略。映射记错或文件已手动删除时，用「文件 → 修改映射」改正或删除记录。
+
+程序会改写 ComfyUI 目录里的 `extra_model_paths.yaml`，只动自己的标记段。改完后需要重启 ComfyUI。
+
+目录约定和操作步骤见 [docs/external-models.md](docs/external-models.md)。  
+
+### 打开工作流 / 检查缺少模型
+
+1. 菜单「文件 → 打开 → 工作流…」（默认打开程序所在目录）  
+2. 预览 JSON 后点击「检查缺少模型」  
+3. 内部 `models` 和外部库里已挂载的类型目录都会查。左侧为缺少项，右侧勾选候选 →「匹配模型」写回相对路径  
+4. 未勾选/无候选可检索公开直链，双击用系统浏览器打开  
 
 ### 分享工作流
 
@@ -82,7 +104,8 @@ ComfyUIHelp/
 
 本机运行后可能出现（均已 gitignore）：
 
-- `settings.json`：设置  
+- `settings.json`：下载目录、ComfyUI 目录、分享目录  
+- `local.json`：外部库、目录结构、从 `folder_paths.py` 读到的类型目录  
 - `name_map.json`：原名 ↔ 修改名映射  
 
 ## 更新日志

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QBrush, QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -18,23 +18,30 @@ from PySide6.QtWidgets import (
 class RowItem:
     original: str
     renamed: str
+    ignored: bool = False
 
 
 class RenameTable(QTableWidget):
-    """两列：原名 | 修改名。拖入文件只提取文件名。"""
+    """三列：忽略 | 原名 | 修改名。拖入文件只提取文件名。"""
+
+    _COL_IGNORE = 0
+    _COL_ORIGINAL = 1
+    _COL_RENAMED = 2
 
     rows_changed = Signal()
 
     def __init__(self, parent=None) -> None:
-        super().__init__(0, 2, parent)
-        self.setHorizontalHeaderLabels(["原名", "修改名"])
-        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        super().__init__(0, 3, parent)
+        self.setHorizontalHeaderLabels(["忽略", "原名", "修改名"])
+        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
         self.setDefaultDropAction(Qt.DropAction.CopyAction)
+        self._error_originals: set[str] = set()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -69,16 +76,17 @@ class RenameTable(QTableWidget):
     def add_filename(self, filename: str) -> None:
         # 同类型下原名去重
         for row in range(self.rowCount()):
-            item = self.item(row, 0)
+            item = self.item(row, self._COL_ORIGINAL)
             if item and item.text() == filename:
                 return
         row = self.rowCount()
         self.insertRow(row)
+        self.setItem(row, self._COL_IGNORE, self._ignore_item(filename.lower().endswith(".txt")))
         original = QTableWidgetItem(filename)
         original.setFlags(original.flags() & ~Qt.ItemFlag.ItemIsEditable)
         renamed = QTableWidgetItem(filename)
-        self.setItem(row, 0, original)
-        self.setItem(row, 1, renamed)
+        self.setItem(row, self._COL_ORIGINAL, original)
+        self.setItem(row, self._COL_RENAMED, renamed)
 
     def clear_rows(self) -> None:
         self.setRowCount(0)
@@ -96,20 +104,48 @@ class RenameTable(QTableWidget):
         for row in rows:
             r = self.rowCount()
             self.insertRow(r)
+            self.setItem(r, self._COL_IGNORE, self._ignore_item(row.ignored))
             original = QTableWidgetItem(row.original)
             original.setFlags(original.flags() & ~Qt.ItemFlag.ItemIsEditable)
             renamed = QTableWidgetItem(row.renamed)
-            self.setItem(r, 0, original)
-            self.setItem(r, 1, renamed)
+            self.setItem(r, self._COL_ORIGINAL, original)
+            self.setItem(r, self._COL_RENAMED, renamed)
+        self._paint_errors()
         self.rows_changed.emit()
+
+    def set_error_originals(self, names: set[str]) -> None:
+        self._error_originals = set(names)
+        self._paint_errors()
+
+    def _paint_errors(self) -> None:
+        bad = QBrush(QColor("#7f1d1d"))
+        normal = QBrush()
+        for row in range(self.rowCount()):
+            original = self.item(row, self._COL_ORIGINAL)
+            renamed = self.item(row, self._COL_RENAMED)
+            if original is None or renamed is None:
+                continue
+            renamed.setBackground(bad if original.text() in self._error_originals else normal)
 
     def collect_rows(self) -> list[RowItem]:
         result: list[RowItem] = []
         for row in range(self.rowCount()):
-            o = self.item(row, 0)
-            n = self.item(row, 1)
+            mark = self.item(row, self._COL_IGNORE)
+            o = self.item(row, self._COL_ORIGINAL)
+            n = self.item(row, self._COL_RENAMED)
             original = o.text().strip() if o else ""
             renamed = n.text().strip() if n else ""
+            ignored = bool(mark and mark.checkState() == Qt.CheckState.Checked)
             if original and renamed:
-                result.append(RowItem(original=original, renamed=renamed.replace("\\", "/")))
+                result.append(
+                    RowItem(original=original, renamed=renamed.replace("\\", "/"), ignored=ignored)
+                )
         return result
+
+    def _ignore_item(self, ignored: bool) -> QTableWidgetItem:
+        item = QTableWidgetItem()
+        item.setFlags(
+            Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        )
+        item.setCheckState(Qt.CheckState.Checked if ignored else Qt.CheckState.Unchecked)
+        return item

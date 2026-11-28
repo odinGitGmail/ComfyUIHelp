@@ -33,6 +33,7 @@ def run_pyinstaller(version: str) -> Path:
     WORK.mkdir(parents=True, exist_ok=True)
 
     name = "ComfyUIHelp"
+    icon = ROOT / "assets" / "comfyuihelp.ico"
     cmd = [
         sys.executable,
         "-m",
@@ -48,8 +49,10 @@ def run_pyinstaller(version: str) -> Path:
         str(WORK),
         "--specpath",
         str(WORK),
-        str(SRC / "main.py"),
     ]
+    if icon.is_file():
+        cmd.extend(["--icon", str(icon)])
+    cmd.append(str(SRC / "main.py"))
     print("运行:", " ".join(cmd))
     subprocess.check_call(cmd, cwd=str(ROOT))
 

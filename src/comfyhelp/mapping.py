@@ -14,6 +14,9 @@ class MapEntry:
     type: str
     original: str
     renamed: str
+    location: str = "internal"  # internal | external
+    disk_path: str = ""  # 相对所选根目录的路径，用于定位磁盘文件
+    library_path: str = ""  # 外部库根目录；内部为空
 
 
 def load_mapping() -> list[MapEntry]:
@@ -33,8 +36,22 @@ def load_mapping() -> list[MapEntry]:
         typ = str(item.get("type", "") or "").strip()
         original = str(item.get("original", "") or "").strip()
         renamed = str(item.get("renamed", "") or "").strip()
+        location = str(item.get("location", "") or "internal").strip().lower()
+        if location not in ("internal", "external"):
+            location = "internal"
+        disk_path = str(item.get("disk_path", "") or "").strip().replace("\\", "/")
+        library_path = str(item.get("library_path", "") or "").strip()
         if typ and original and renamed:
-            result.append(MapEntry(type=typ, original=original, renamed=renamed))
+            result.append(
+                MapEntry(
+                    type=typ,
+                    original=original,
+                    renamed=renamed,
+                    location=location,
+                    disk_path=disk_path or renamed,
+                    library_path=library_path,
+                )
+            )
     return result
 
 
@@ -60,6 +77,34 @@ def upsert_entries(existing: list[MapEntry], incoming: list[MapEntry]) -> list[M
             index[key] = len(merged)
             merged.append(item)
     return merged
+
+
+def model_file_path(
+    entry: MapEntry,
+    comfyui_dir: str | Path,
+    external_models_dir: str | Path = "",
+    library_paths: list[str] | None = None,
+) -> Path | None:
+    """根据安装位置拼出模型文件路径。路径非法时返回 None。"""
+    relative = (entry.disk_path or entry.renamed).replace("\\", "/").strip("/")
+    parts = [part for part in relative.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." for part in parts):
+        return None
+    relative_path = Path(*parts)
+    if entry.location == "external":
+        root = entry.library_path.strip()
+        if not root:
+            choices = [item for item in (library_paths or []) if str(item).strip()]
+            if len(choices) == 1:
+                root = choices[0]
+            elif str(external_models_dir).strip():
+                root = str(external_models_dir)
+        if not root:
+            return None
+        return Path(root) / relative_path
+    if not str(comfyui_dir).strip() or not entry.type:
+        return None
+    return Path(comfyui_dir) / "models" / entry.type / relative_path
 
 
 def reverse_lookup(entries: list[MapEntry]) -> dict[str, str]:

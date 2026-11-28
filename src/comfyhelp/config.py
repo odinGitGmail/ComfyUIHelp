@@ -15,6 +15,7 @@ class AppSettings:
     download_dir: str = ""
     comfyui_dir: str = ""
     share_dir: str = ""
+    external_models_dir: str = ""
 
     def is_complete(self) -> bool:
         return bool(self.download_dir and self.comfyui_dir and self.share_dir)
@@ -50,6 +51,7 @@ def load_settings() -> AppSettings:
         download_dir=str(data.get("download_dir", "") or ""),
         comfyui_dir=str(data.get("comfyui_dir", "") or ""),
         share_dir=str(data.get("share_dir", "") or ""),
+        external_models_dir=str(data.get("external_models_dir", "") or ""),
     )
 
 
