@@ -11,6 +11,12 @@
 
 面向 [ComfyUI](https://github.com/comfyanonymous/ComfyUI) 用户的本地小工具：用短名/好记名管理模型文件，分享工作流时再自动还原成原文件名。
 
+## 版本
+
+当前版本 **0.4.0**（2026-11-28）。
+
+版本号写在 `src/comfyhelp/__init__.py` 的 `__version__`。关于对话框、发布包文件名和本页顶部徽章都用这个号。更新说明见 [changelog.md](changelog.md)。
+
 > 本仓库以 **Gitee 为主仓库**，会同步镜像到 GitHub（镜像地址确定后补充链接）。
 
 ## 能做什么
@@ -28,7 +34,7 @@
 
 到仓库 **[发行版 / Releases](https://gitee.com/odinsam/comfy-uihelp/releases)** 下载 Windows 包：
 
-- 附件名类似：`ComfyUIHelp-x.x.x-win.zip`
+- 当前附件：`ComfyUIHelp-0.4.0-win.zip`
 - 发行说明示例见：[`docs/gitee-release-v0.1.5.md`](docs/gitee-release-v0.1.5.md)
 
 使用步骤：
@@ -110,7 +116,7 @@ ComfyUIHelp/
 
 ## 更新日志
 
-见 [changelog.md](changelog.md)。
+当前 **0.4.0**。完整记录见 [changelog.md](changelog.md)。
 
 ## License
 

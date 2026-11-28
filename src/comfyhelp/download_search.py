@@ -18,6 +18,7 @@ class DownloadHit:
     title: str
     url: str  # 直链或可公开打开的下载 resolve 地址
     is_direct: bool
+    downloads: int | None = None  # 仓库近 30 天下载次数；接口没有则空
 
 
 def _http_get_json(url: str, timeout: float = 12.0) -> Any:
@@ -72,12 +73,14 @@ def search_huggingface(filename: str) -> list[DownloadHit]:
             # 严格：文件名必须一致；无 siblings 时再拉 tree 太慢，跳过
             continue
         url = f"https://huggingface.co/{repo}/resolve/main/{urllib.parse.quote(matched_path)}"
+        downloads = item.get("downloads")
         hits.append(
             DownloadHit(
                 site="HuggingFace",
                 title=f"{repo}/{matched_path}",
                 url=url,
                 is_direct=True,
+                downloads=downloads if isinstance(downloads, int) else None,
             )
         )
         if len(hits) >= 3:
@@ -123,6 +126,10 @@ def search_civitai(filename: str) -> list[DownloadHit]:
                 url = str(f.get("downloadUrl") or "")
                 if not url.startswith("http"):
                     continue
+                stats = ver.get("stats") if isinstance(ver.get("stats"), dict) else {}
+                downloads = f.get("downloadCount")
+                if not isinstance(downloads, int):
+                    downloads = stats.get("downloadCount")
                 # 带 token= 的通常仍可能免登录短时可用；按「公开 API 返回」收录，并标直链
                 hits.append(
                     DownloadHit(
@@ -130,6 +137,7 @@ def search_civitai(filename: str) -> list[DownloadHit]:
                         title=f"{name} / {fname}",
                         url=url,
                         is_direct=True,
+                        downloads=downloads if isinstance(downloads, int) else None,
                     )
                 )
                 if len(hits) >= 3:

@@ -50,7 +50,19 @@ NODE_WIDGET_MODEL: dict[str, tuple[str, int]] = {
     "StyleModelLoader": ("style_models", 0),
 }
 
-MODEL_EXTS = {".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".onnx", ".gguf", ".sft"}
+# folder_paths.py 读不到时的兜底。前八个是 ComfyUI 的 supported_pt_extensions，后两个是常见自定义权重。
+MODEL_EXTS = {
+    ".ckpt",
+    ".pt",
+    ".pt2",
+    ".bin",
+    ".pth",
+    ".safetensors",
+    ".pkl",
+    ".sft",
+    ".gguf",
+    ".onnx",
+}
 
 
 @dataclass(frozen=True)
@@ -63,74 +75,137 @@ def _norm_name(name: str) -> str:
     return name.strip().replace("\\", "/")
 
 
-def _looks_like_model_file(name: str) -> bool:
-    lower = name.lower().replace("\\", "/")
-    if "/" in lower:
-        lower = lower.rsplit("/", 1)[-1]
-    for ext in MODEL_EXTS:
-        if lower.endswith(ext):
-            return True
-    return False
+# 输出 type / 节点 type 里的词 -> 模型目录。靠前的更具体，避免 clip 吃掉 clip_vision。
+_TYPE_RULES: tuple[tuple[str, str], ...] = (
+    ("clipvision", "clip_vision"),
+    ("textencoder", "text_encoders"),
+    ("controlnet", "controlnet"),
+    ("t2iadapter", "controlnet"),
+    ("upscalemodel", "upscale_models"),
+    ("latentupscale", "latent_upscale_models"),
+    ("stylemodel", "style_models"),
+    ("hypernetwork", "hypernetworks"),
+    ("gligen", "gligen"),
+    ("photomaker", "photomaker"),
+    ("checkpoint", "checkpoints"),
+    ("lora", "loras"),
+    ("vae", "vae"),
+    ("unet", "diffusion_models"),
+    ("diffusion", "diffusion_models"),
+    ("videomodel", "diffusion_models"),
+    ("modelloader", "diffusion_models"),
+    ("clip", "text_encoders"),
+)
+
+_NOT_MODEL_LOADERS = {"loadimage", "loadimagemask", "loadimages", "loadlatent", "loadaudio", "load3d"}
 
 
-def extract_model_refs(workflow: Any) -> list[ModelRef]:
-    """提取去重后的模型引用。"""
-    found: list[ModelRef] = []
-    seen: set[tuple[str, str]] = set()
+def _compact(text: str) -> str:
+    return "".join(ch for ch in text.lower() if ch.isalnum())
+
+
+def _is_filename(name: str) -> bool:
+    """加载器控件里的文件名。不限制扩展名，但排除 fp16 这种没有点的选项。"""
+    text = name.strip()
+    if not text or text in {".", ".."}:
+        return False
+    base = text.replace("\\", "/").rsplit("/", 1)[-1]
+    return "." in base and not base.startswith(".")
+
+
+def _folder_from_words(text: str) -> str | None:
+    compact = _compact(text)
+    for needle, folder in _TYPE_RULES:
+        if needle in compact:
+            return folder
+    return None
+
+
+def _folder_for_node(node: dict) -> str | None:
+    """先认内置节点名，再用输出 type，最后用节点 type。"""
+    ntype = str(node.get("type") or node.get("class_type") or "")
+    known = NODE_WIDGET_MODEL.get(ntype)
+    if known:
+        return known[0]
+    outputs = node.get("outputs")
+    if isinstance(outputs, list):
+        for output in outputs:
+            if not isinstance(output, dict):
+                continue
+            folder = _folder_from_words(str(output.get("type") or ""))
+            if folder:
+                return folder
+    compact = _compact(ntype)
+    if compact in _NOT_MODEL_LOADERS or compact.startswith("loadimage"):
+        return None
+    if "loader" not in compact and not compact.startswith("load"):
+        return None
+    return _folder_from_words(ntype)
+
+
+def _filenames_in(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if _is_filename(value) else []
+    if isinstance(value, list):
+        found: list[str] = []
+        for item in value:
+            if isinstance(item, str) and _is_filename(item):
+                found.append(item)
+        return found
+    if isinstance(value, dict):
+        found = []
+        for item in value.values():
+            if isinstance(item, str) and _is_filename(item):
+                found.append(item)
+        return found
+    return []
+
+
+def extract_model_refs(workflow: Any, extensions: set[str] | None = None) -> list[ModelRef]:
+    """按节点 type 提取模型引用。extensions 保留给旧调用，识别不再靠扩展名白名单。"""
+    del extensions
+    found: dict[str, ModelRef] = {}
 
     def add(model_type: str, name: str) -> None:
         name = _norm_name(name)
-        if not name or not _looks_like_model_file(name):
+        if not name or not model_type or not _is_filename(name):
             return
-        key = (model_type, name.lower())
-        if key in seen:
+        key = (model_type.lower(), name.lower())
+        if key in found:
             return
-        seen.add(key)
-        found.append(ModelRef(model_type=model_type, name=name))
+        found[key] = ModelRef(model_type=model_type, name=name)
 
-    # API / prompt 格式
+    def consume(node: dict) -> None:
+        folder = _folder_for_node(node)
+        if folder:
+            for name in _filenames_in(node.get("widgets_values")):
+                add(folder, name)
+            inputs = node.get("inputs")
+            if isinstance(inputs, dict):
+                for name in _filenames_in(list(inputs.values())):
+                    add(folder, name)
+            return
+        inputs = node.get("inputs")
+        if not isinstance(inputs, dict):
+            return
+        for key, val in inputs.items():
+            if key in FIELD_TO_TYPE and isinstance(val, str):
+                add(FIELD_TO_TYPE[key], val)
+
     if isinstance(workflow, dict) and workflow and all(
         isinstance(v, dict) and "class_type" in v for v in workflow.values()
     ):
         for node in workflow.values():
-            inputs = node.get("inputs") or {}
-            if not isinstance(inputs, dict):
-                continue
-            for key, val in inputs.items():
-                if key in FIELD_TO_TYPE and isinstance(val, str):
-                    add(FIELD_TO_TYPE[key], val)
+            consume(node)
 
-    # 编辑器格式 nodes
     nodes = workflow.get("nodes") if isinstance(workflow, dict) else None
     if isinstance(nodes, list):
         for node in nodes:
-            if not isinstance(node, dict):
-                continue
-            ntype = str(node.get("type") or "")
-            widgets = node.get("widgets_values")
-            if ntype in NODE_WIDGET_MODEL and isinstance(widgets, list):
-                folder, idx = NODE_WIDGET_MODEL[ntype]
-                if idx < len(widgets) and isinstance(widgets[idx], str):
-                    add(folder, widgets[idx])
-            # 额外扫 inputs（部分导出）
-            inputs = node.get("inputs")
-            if isinstance(inputs, dict):
-                for key, val in inputs.items():
-                    if key in FIELD_TO_TYPE and isinstance(val, str):
-                        add(FIELD_TO_TYPE[key], val)
+            if isinstance(node, dict):
+                consume(node)
 
-    # 嵌套 prompt
-    if isinstance(workflow, dict) and "prompt" in workflow:
-        found.extend(extract_model_refs(workflow["prompt"]))
-        # 再去重
-        uniq: list[ModelRef] = []
-        seen2: set[tuple[str, str]] = set()
-        for item in found:
-            key = (item.model_type, item.name.lower())
-            if key in seen2:
-                continue
-            seen2.add(key)
-            uniq.append(item)
-        return uniq
+    if isinstance(workflow, dict) and isinstance(workflow.get("prompt"), (dict, list)):
+        for item in extract_model_refs(workflow["prompt"]):
+            add(item.model_type, item.name)
 
-    return found
+    return list(found.values())

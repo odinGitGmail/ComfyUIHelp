@@ -73,10 +73,11 @@ class MissingModelsDialog(QDialog):
         self._rows: list[RowWidgets] = []
         self._worker: _SearchWorker | None = None
         self._replacements: dict[str, str] = {}
+        self._hits: dict[str, list[DownloadHit]] = {}
 
         tip = QLabel(
-            "左侧为工作流中缺少的模型；选中一行后在右侧勾选本地候选（每行仅一个）。"
-            "「匹配模型」只写回已勾选项。未勾选/无候选将检索免登录公开直链。"
+            "上边是缺少的模型。点其中一项：右边是本地相近文件，勾选后点「匹配模型」写回工作流；"
+            "下边只显示这一项的公开直链，双击打开。"
         )
         tip.setWordWrap(True)
 
@@ -97,6 +98,9 @@ class MissingModelsDialog(QDialog):
         right_box = QWidget()
         right_layout = QVBoxLayout(right_box)
         right_layout.addWidget(QLabel("本地候选（勾选 = 用此文件名替换）"))
+        self.right_hint = QLabel("")
+        self.right_hint.setWordWrap(True)
+        right_layout.addWidget(self.right_hint)
         right_layout.addWidget(self.right)
         splitter.addWidget(left_box)
         splitter.addWidget(right_box)
@@ -125,7 +129,7 @@ class MissingModelsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tip)
         layout.addWidget(splitter, stretch=3)
-        layout.addWidget(QLabel("公开直链（双击用系统浏览器打开）"))
+        layout.addWidget(QLabel("当前这项的公开直链（双击用系统浏览器打开）"))
         layout.addWidget(self.link_list, stretch=1)
         layout.addWidget(self.status)
         layout.addLayout(btn_row)
@@ -189,6 +193,32 @@ class MissingModelsDialog(QDialog):
             )
             self.right.addItem(it)
         self.right.blockSignals(False)
+        if item.candidates:
+            self.right_hint.setText("勾选一个本地文件，再点「匹配模型」写回工作流。")
+        else:
+            self.right_hint.setText("本地没有相近文件，所以这里是空的。用下边这一项的直链下载。")
+        self._show_links_for_row(row)
+
+    def _show_links_for_row(self, row: int) -> None:
+        self.link_list.clear()
+        if row < 0 or row >= len(self._items):
+            return
+        name = self._items[row].ref.name
+        if name not in self._hits:
+            return
+        hits = self._hits[name]
+        if not hits:
+            it = QListWidgetItem("这一项没有公开直链")
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            self.link_list.addItem(it)
+            return
+        for hit in hits:
+            label = f"[{hit.site}] {hit.title}"
+            if hit.downloads is not None:
+                label += f"  ·  近30天 {hit.downloads}"
+            it = QListWidgetItem(label)
+            it.setData(Qt.ItemDataRole.UserRole, hit.url)
+            self.link_list.addItem(it)
 
     def _on_right_item_changed(self, changed: QListWidgetItem) -> None:
         row = self.left.currentRow()
@@ -236,20 +266,10 @@ class MissingModelsDialog(QDialog):
 
     def _on_search_ok(self, results: list) -> None:
         self.btn_search.setEnabled(True)
-        total = 0
-        for name, hits in results:
-            if not hits:
-                it = QListWidgetItem(f"{name}  →  无公开直链")
-                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
-                self.link_list.addItem(it)
-                continue
-            for hit in hits:
-                total += 1
-                label = f"[{hit.site}] {name}  |  {hit.title}"
-                it = QListWidgetItem(label)
-                it.setData(Qt.ItemDataRole.UserRole, hit.url)
-                self.link_list.addItem(it)
-        self.status.setText(f"检索完成：公开直链 {total} 条（双击打开）")
+        self._hits = {name: list(hits) for name, hits in results}
+        total = sum(len(hits) for hits in self._hits.values())
+        self._show_links_for_row(self.left.currentRow())
+        self.status.setText(f"检索完成：公开直链 {total} 条。点上边某一项，下边只显示这一项。")
 
     def _on_search_err(self, message: str) -> None:
         self.btn_search.setEnabled(True)
