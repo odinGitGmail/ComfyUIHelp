@@ -48,7 +48,7 @@ class SettingsDialog(QDialog):
 
         form = QFormLayout()
         form.addRow("下载目录", self._row_with_browse(self.download_edit))
-        form.addRow("ComfyUI 目录", self._row_with_browse(self.comfyui_edit))
+        form.addRow("models 目录", self._row_with_browse(self.comfyui_edit, "选择 models 目录"))
         form.addRow("分享工作流目录", self._row_with_browse(self.share_edit))
 
         self.library_list = QListWidget()
@@ -105,17 +105,17 @@ class SettingsDialog(QDialog):
     def result_logs(self) -> list[str]:
         return list(self._logs)
 
-    def _row_with_browse(self, edit: QLineEdit):
+    def _row_with_browse(self, edit: QLineEdit, title: str = "选择目录"):
         row = QHBoxLayout()
         row.addWidget(edit, stretch=1)
         btn = QPushButton("浏览…")
-        btn.clicked.connect(lambda: self._browse(edit))
+        btn.clicked.connect(lambda: self._browse(edit, title))
         row.addWidget(btn)
         return row
 
-    def _browse(self, edit: QLineEdit) -> None:
+    def _browse(self, edit: QLineEdit, title: str = "选择目录") -> None:
         start = edit.text().strip() or str(self._settings.comfyui_dir or "")
-        path = QFileDialog.getExistingDirectory(self, "选择目录", start)
+        path = QFileDialog.getExistingDirectory(self, title, start)
         if path:
             edit.setText(path)
 
@@ -191,7 +191,7 @@ class SettingsDialog(QDialog):
     def _on_accept(self) -> None:
         result = self.result_settings()
         if not result.is_complete():
-            QMessageBox.warning(self, "提示", "请完整填写下载目录、ComfyUI 目录和分享工作流目录。")
+            QMessageBox.warning(self, "提示", "请完整填写下载目录、models 目录和分享工作流目录。")
             return
         self._state.download_path = ""
         self._state.download_architecture = ""

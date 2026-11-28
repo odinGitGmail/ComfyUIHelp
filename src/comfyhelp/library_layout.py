@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .folder_catalog import FolderCatalog, read_comfyui_version, read_folder_catalog
 from .local_store import LibraryRecord, LocalState, norm_dir, save_local
+from .paths import comfyui_root
 
 _YAML_BEGIN = "# --- comfyuihelp begin ---"
 _YAML_END = "# --- comfyuihelp end ---"
@@ -26,13 +27,16 @@ def refresh_catalog(comfyui_dir: str, state: LocalState) -> tuple[FolderCatalog,
         logs.append("未读到 folder_paths.py，继续使用 local.json 里已有的目录记录")
         return catalog_from_state(state), logs
     version = read_comfyui_version(comfyui_dir)
+    root = str(comfyui_root(comfyui_dir))
     changed = (
         norm_dir(state.comfyui_dir) != norm_dir(comfyui_dir)
+        or norm_dir(state.comfyui_root) != norm_dir(root)
         or state.comfyui_version != version
         or state.model_folders != parsed.folders
         or state.folder_alias != parsed.alias
     )
     state.comfyui_dir = comfyui_dir
+    state.comfyui_root = root
     state.comfyui_version = version
     state.model_folders = parsed.folders
     state.folder_alias = parsed.alias
@@ -102,14 +106,14 @@ def write_extra_model_paths(comfyui_dir: str, state: LocalState, catalog: Folder
     if not str(comfyui_dir).strip():
         return False
     if not state.libraries:
-        target = Path(comfyui_dir) / "extra_model_paths.yaml"
+        target = comfyui_root(comfyui_dir) / "extra_model_paths.yaml"
         try:
             previous = target.read_text(encoding="utf-8") if target.is_file() else ""
         except OSError:
             previous = ""
         if _YAML_BEGIN not in previous:
             return False
-    target = Path(comfyui_dir) / "extra_model_paths.yaml"
+    target = comfyui_root(comfyui_dir) / "extra_model_paths.yaml"
     block = _render_block(state, catalog)
     previous = ""
     if target.is_file():

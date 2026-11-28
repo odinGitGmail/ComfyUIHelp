@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .paths import comfyui_root
+
 _EXCLUDED_KEYS = {"configs", "custom_nodes", "datasets"}
 _VERSION_RE = re.compile(r"""__version__\s*=\s*["']([^"']+)["']""")
 
@@ -82,7 +84,7 @@ class FolderCatalog:
 
 
 def read_comfyui_version(comfyui_dir: str | Path) -> str:
-    path = Path(comfyui_dir) / "comfyui_version.py"
+    path = comfyui_root(comfyui_dir) / "comfyui_version.py"
     if not path.is_file():
         return ""
     try:
@@ -94,7 +96,7 @@ def read_comfyui_version(comfyui_dir: str | Path) -> str:
 
 
 def read_folder_catalog(comfyui_dir: str | Path) -> FolderCatalog | None:
-    path = Path(comfyui_dir) / "folder_paths.py"
+    path = comfyui_root(comfyui_dir) / "folder_paths.py"
     if not path.is_file():
         return None
     try:

@@ -32,9 +32,36 @@ def name_map_path() -> Path:
     return tool_root() / "name_map.json"
 
 
-def models_dir(comfyui_dir: str | Path) -> Path:
-    return Path(comfyui_dir) / "models"
+def extensions_path() -> Path:
+    """已安装扩展的本地记录。版本新旧不写在这里，每次打开再问远端。"""
+    return tool_root() / "extensions.json"
 
 
-def workflows_dir(comfyui_dir: str | Path) -> Path:
-    return Path(comfyui_dir) / "user" / "default" / "workflows"
+def resolve_install(configured: str | Path) -> tuple[Path, Path]:
+    """由设置里的 models 目录得到 (ComfyUI 根目录, models 目录)。
+
+    根目录放 folder_paths.py、extra_model_paths.yaml、custom_nodes、user。
+    若传入的已经是带 folder_paths.py 的根目录，仍能拆出其中的 models。
+    """
+    base = Path(configured)
+    if not str(configured).strip():
+        return Path(), Path()
+    if base.name.lower() == "models":
+        return base.parent, base
+    if (base / "folder_paths.py").is_file() or (base / "models").is_dir():
+        return base, base / "models"
+    return base.parent, base
+
+
+def comfyui_root(configured: str | Path) -> Path:
+    root, _models = resolve_install(configured)
+    return root
+
+
+def models_dir(configured: str | Path) -> Path:
+    _root, models = resolve_install(configured)
+    return models
+
+
+def workflows_dir(configured: str | Path) -> Path:
+    return comfyui_root(configured) / "user" / "default" / "workflows"

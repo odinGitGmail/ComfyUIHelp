@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from .table_sort import SortKeyItem, enable_header_sort
+
 
 @dataclass
 class RowItem:
@@ -41,6 +43,7 @@ class RenameTable(QTableWidget):
         self.viewport().setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
         self.setDefaultDropAction(Qt.DropAction.CopyAction)
+        enable_header_sort(self)
         self._error_originals: set[str] = set()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
@@ -143,7 +146,7 @@ class RenameTable(QTableWidget):
         return result
 
     def _ignore_item(self, ignored: bool) -> QTableWidgetItem:
-        item = QTableWidgetItem()
+        item = SortKeyItem()
         item.setFlags(
             Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         )

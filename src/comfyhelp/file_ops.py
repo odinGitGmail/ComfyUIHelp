@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .mapping import MapEntry
+from .paths import models_dir
 
 
 @dataclass
@@ -34,8 +35,8 @@ def cut_rename_one(
         return MoveResult(False, entry, f"下载目录未找到文件：{original}", source=source)
 
     # 防止改名跳出类型目录
-    dest = (comfyui_dir / "models" / entry.type / renamed).resolve()
-    type_root = (comfyui_dir / "models" / entry.type).resolve()
+    dest = (models_dir(comfyui_dir) / entry.type / renamed).resolve()
+    type_root = (models_dir(comfyui_dir) / entry.type).resolve()
     try:
         dest.relative_to(type_root)
     except ValueError:

@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtGui import QAction, QFont
+from PySide6.QtGui import QAction, QCloseEvent, QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -23,8 +23,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .comfyui_update import CheckWorker, UpdateCheck, UpdateWorker, install_still_running
 from .config import load_settings, save_settings, settings_file_exists
 from .cut_conflict_dialog import ConflictRow, CutConflictDialog
+from .extension_dialog import ExtensionDialog
 from .file_ops import cut_to_destination, move_existing_file, open_in_file_manager
 from .folder_catalog import FolderCatalog
 from .install_paths import parse_comfyhelp_rename, parse_internal_rename, parse_standard_rename
@@ -43,7 +45,7 @@ from .model_match import build_missing_items
 from .model_refs import extract_model_refs
 from .model_replace import apply_model_replacements
 from .model_search_dialog import ModelSearchDialog
-from .paths import tool_root, workflows_dir
+from .paths import models_dir, tool_root, workflows_dir
 from .rename_table import RenameTable, RowItem
 from .settings_dialog import SettingsDialog
 from .workflow import load_workflow, make_share_filename, restore_original_names, save_workflow
@@ -65,6 +67,10 @@ class MainWindow(QMainWindow):
         self._loaded_workflow_path: Path | None = None
         self._loaded_workflow_data = None
         self._cut_library: LibraryRecord | None = None
+        self._comfy_check: CheckWorker | None = None
+        self._comfy_update: UpdateWorker | None = None
+        self._comfy_check_manual = False
+        self._closing = False
 
         self._build_menu()
         self._build_ui()
@@ -126,6 +132,14 @@ class MainWindow(QMainWindow):
         act_search.triggered.connect(self.open_model_search)
         file_menu.addAction(act_search)
 
+        act_ext = QAction("扩展管理…", self)
+        act_ext.triggered.connect(self.open_extension_manager)
+        file_menu.addAction(act_ext)
+
+        self._act_comfy_update = QAction("检查 ComfyUI 更新", self)
+        self._act_comfy_update.triggered.connect(lambda: self.start_comfyui_update_check(True))
+        file_menu.addAction(self._act_comfy_update)
+
         file_menu.addSeparator()
         act_settings = QAction("设置…", self)
         act_settings.triggered.connect(self.open_settings)
@@ -169,6 +183,128 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 0)
         self.setCentralWidget(splitter)
         self.setStatusBar(QStatusBar())
+
+    def start_comfyui_update_check(self, manual: bool) -> None:
+        if self._comfy_update is not None and self._comfy_update.isRunning():
+            if manual:
+                QMessageBox.information(self, "检查 ComfyUI 更新", "正在更新，请稍候。")
+            return
+        if self._comfy_check is not None and self._comfy_check.isRunning():
+            if manual:
+                self._comfy_check_manual = True
+            return
+        self._comfy_check_manual = manual
+        if manual:
+            self.log("正在检查 ComfyUI 稳定版…")
+        self._comfy_check = CheckWorker()
+        self._comfy_check.done.connect(self._comfy_check_done)
+        self._comfy_check.start()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._closing = True
+        for worker in (self._comfy_check, self._comfy_update):
+            if worker is not None and worker.isRunning():
+                worker.wait(1500)
+        super().closeEvent(event)
+
+    def _comfy_check_done(self, result: object) -> None:
+        if self._closing or not isinstance(result, UpdateCheck):
+            return
+        manual = self._comfy_check_manual
+        if result.error:
+            self.log(result.error)
+            if manual:
+                QMessageBox.warning(self, "检查 ComfyUI 更新", result.error)
+            return
+        self._remember_comfy_check(result)
+        if not result.update_available:
+            text = f"ComfyUI 已是最新稳定版 {result.local_version or result.remote_version}"
+            self.log(text)
+            if manual:
+                QMessageBox.information(self, "检查 ComfyUI 更新", text)
+            return
+        skipped = self.local.comfy_update.skipped_version == result.remote_version
+        if skipped and not manual:
+            self.log(f"已跳过 ComfyUI 稳定版 {result.remote_version}")
+            return
+        self._ask_comfy_update(result)
+
+    def _remember_comfy_check(self, result: UpdateCheck, skipped: str | None = None) -> None:
+        info = self.local.comfy_update
+        info.install_dir = result.install_dir
+        info.local_version = result.local_version
+        info.local_commit = result.local_commit
+        info.remote_version = result.remote_version
+        info.remote_commit = result.remote_commit
+        info.checked_at = datetime.now().isoformat(timespec="seconds")
+        if skipped is not None:
+            info.skipped_version = skipped
+        save_local(self.local)
+
+    def _ask_comfy_update(self, result: UpdateCheck) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("检查 ComfyUI 更新")
+        box.setIcon(QMessageBox.Icon.Information)
+        current = result.local_version or "未知"
+        box.setText(f"发现新的稳定版 {result.remote_version}，当前是 {current}。是否更新？")
+        yes = box.addButton("是", QMessageBox.ButtonRole.YesRole)
+        box.addButton("否", QMessageBox.ButtonRole.NoRole)
+        skip = box.addButton("跳过版本", QMessageBox.ButtonRole.ActionRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is yes:
+            self._update_after_closed(result)
+            return
+        if clicked is skip:
+            self._remember_comfy_check(result, skipped=result.remote_version)
+            self.log(f"已跳过 ComfyUI 稳定版 {result.remote_version}")
+            return
+        self.log("本次不更新 ComfyUI")
+
+    def _update_after_closed(self, result: UpdateCheck) -> None:
+        root = Path(result.install_dir)
+        if install_still_running(root):
+            box = QMessageBox(self)
+            box.setWindowTitle("检查 ComfyUI 更新")
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setText("Comfy Desktop 仍在运行，请先关闭。\n点「是」表示已经关闭，点「否」则本次不更新。")
+            yes = box.addButton("是", QMessageBox.ButtonRole.YesRole)
+            box.addButton("否", QMessageBox.ButtonRole.NoRole)
+            box.exec()
+            if box.clickedButton() is not yes:
+                self.log("本次不更新 ComfyUI")
+                return
+            if install_still_running(root):
+                QMessageBox.warning(self, "检查 ComfyUI 更新", "Comfy Desktop 或这份安装里的 Python 仍在运行，本次不更新。")
+                self.log("Comfy Desktop 仍在运行，已取消更新")
+                return
+        self._start_comfy_update(result)
+
+    def _start_comfy_update(self, result: UpdateCheck) -> None:
+        self._act_comfy_update.setEnabled(False)
+        self.log(f"开始更新 ComfyUI 到 {result.remote_version}")
+        self._comfy_update = UpdateWorker(result.install_dir, result.remote_version, result.remote_commit)
+        self._comfy_update.progress.connect(self.log)
+        self._comfy_update.done.connect(lambda ok, message, check=result: self._comfy_update_done(ok, message, check))
+        self._comfy_update.start()
+
+    def _comfy_update_done(self, ok: bool, message: str, result: UpdateCheck) -> None:
+        self._act_comfy_update.setEnabled(True)
+        if self._closing:
+            return
+        self.log(message)
+        if ok:
+            result.local_version = result.remote_version
+            result.local_commit = result.remote_commit
+            skipped = "" if self.local.comfy_update.skipped_version == result.remote_version else None
+            self._remember_comfy_check(result, skipped=skipped)
+            QMessageBox.information(self, "检查 ComfyUI 更新", message)
+            return
+        if message.startswith("代码已切换到"):
+            result.local_version = result.remote_version
+            result.local_commit = result.remote_commit
+            self._remember_comfy_check(result)
+        QMessageBox.warning(self, "检查 ComfyUI 更新", message)
 
     def log(self, message: str) -> None:
         text = str(message or "").strip()
@@ -310,12 +446,19 @@ class MainWindow(QMainWindow):
         )
 
     def open_settings(self) -> None:
+        previous = self.settings.comfyui_dir
         dlg = SettingsDialog(self.settings, self, catalog=self.catalog)
         if dlg.exec():
             self.settings = dlg.result_settings()
             save_settings(self.settings)
             for line in dlg.result_logs():
                 self.log(line)
+            if previous.strip() != self.settings.comfyui_dir.strip():
+                self.log(
+                    f"models 目录已保存为 {self.settings.comfyui_dir}。"
+                    f"ComfyUI 目录为 {self.settings.comfyui_root}。本程序不用重启。"
+                )
+            self._update_status()
             self.local = load_local()
             self._apply_runtime_logs(sync_libraries(self.settings.comfyui_dir, self.local))
             self.catalog = catalog_from_state(self.local)
@@ -343,9 +486,9 @@ class MainWindow(QMainWindow):
             self._current_type = ""
             self.table.clear_rows()
             if not self.settings.comfyui_dir:
-                self.statusBar().showMessage("请先在设置中配置 ComfyUI 目录")
+                self.statusBar().showMessage("请先在设置中配置 models 目录")
             else:
-                self.statusBar().showMessage("未从 folder_paths.py 读到模型目录，请检查 ComfyUI 目录")
+                self.statusBar().showMessage("未从 folder_paths.py 读到模型目录，请检查 models 目录")
 
     def _persist_current_type(self) -> None:
         if not self._current_type:
@@ -449,7 +592,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "提示", "请先设置下载目录")
             return
         if not self.settings.comfyui_dir:
-            QMessageBox.warning(self, "提示", "请先设置 ComfyUI 目录")
+            QMessageBox.warning(self, "提示", "请先设置 models 目录")
             return
         library = self._selected_library()
         if migrating and library is None:
@@ -459,7 +602,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "提示", "所选外部库已不在列表中，请重新选择。")
             return
         if not self.catalog.canonical_names():
-            QMessageBox.warning(self, "提示", "还没有读到官方模型目录，请检查 ComfyUI 目录。")
+            QMessageBox.warning(self, "提示", "还没有读到官方模型目录，请检查 models 目录。")
             return
 
         entries = self._collect_all_entries()
@@ -540,7 +683,7 @@ class MainWindow(QMainWindow):
         found: list[str] = []
         seen: set[str] = set()
         for folder in self._internal_folders(ui_type):
-            root = Path(self.settings.comfyui_dir) / "models" / folder
+            root = models_dir(self.settings.comfyui_dir) / folder
             if not root.is_dir():
                 continue
             for file in root.rglob("*"):
@@ -558,7 +701,7 @@ class MainWindow(QMainWindow):
         if not rel or ".." in rel.split("/"):
             return None
         for folder in self._internal_folders(ui_type):
-            path = Path(self.settings.comfyui_dir) / "models" / folder / Path(rel)
+            path = models_dir(self.settings.comfyui_dir) / folder / Path(rel)
             if path.is_file():
                 return path
         return None
@@ -591,7 +734,7 @@ class MainWindow(QMainWindow):
                     self.log(f"{entry.original}：{parsed.error}")
                     continue
                 model_type = self._canon_type(entry.type)
-                root = Path(self.settings.comfyui_dir) / "models" / model_type
+                root = models_dir(self.settings.comfyui_dir) / model_type
                 dest = root / parsed.full_relative
                 plans.append(self._plan_dict(entry, parsed, model_type, dest, root, "internal", parsed.full_relative, ""))
                 continue
@@ -785,7 +928,7 @@ class MainWindow(QMainWindow):
                 self.log(f"{row.original}：{note}")
             if library is None:
                 model_type = self._canon_type(row.ui_type)
-                root = Path(self.settings.comfyui_dir) / "models" / model_type
+                root = models_dir(self.settings.comfyui_dir) / model_type
                 dest = root / parsed.full_relative
                 disk_path = parsed.full_relative
                 location = "internal"
@@ -903,6 +1046,14 @@ class MainWindow(QMainWindow):
         dlg = ModelSearchDialog(self)
         dlg.exec()
 
+    def open_extension_manager(self) -> None:
+        self.settings = load_settings()
+        self._update_status()
+        if not self.settings.comfyui_dir:
+            QMessageBox.warning(self, "提示", "请先设置 models 目录")
+            return
+        ExtensionDialog(self.settings.comfyui_dir, self).exec()
+
     def open_workflow_from_exe_dir(self) -> None:
         """文件 → 打开 → 工作流：默认 exe/工具根目录。"""
         start = tool_root()
@@ -919,7 +1070,7 @@ class MainWindow(QMainWindow):
 
     def pick_workflow_for_share(self) -> None:
         if not self.settings.comfyui_dir:
-            QMessageBox.warning(self, "提示", "请先设置 ComfyUI 目录")
+            QMessageBox.warning(self, "提示", "请先设置 models 目录")
             return
         start = workflows_dir(self.settings.comfyui_dir)
         start.mkdir(parents=True, exist_ok=True)
@@ -936,7 +1087,7 @@ class MainWindow(QMainWindow):
 
     def check_missing_models(self) -> None:
         if not self.settings.comfyui_dir:
-            QMessageBox.warning(self, "提示", "请先设置 ComfyUI 目录")
+            QMessageBox.warning(self, "提示", "请先设置 models 目录")
             return
         if self._loaded_workflow_data is None or self._loaded_workflow_path is None:
             QMessageBox.warning(self, "提示", "请先打开工作流")
@@ -1023,7 +1174,7 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         parts = [
             f"下载: {self.settings.download_dir or '未设置'}",
-            f"ComfyUI: {self.settings.comfyui_dir or '未设置'}",
+            f"models: {self.settings.comfyui_dir or '未设置'}",
             f"外部库: {len(self.local.libraries)}",
             f"分享: {self.settings.share_dir or '未设置'}",
             f"映射条目: {len(load_mapping())}",

@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .paths import name_map_path
+from .paths import models_dir, name_map_path
 
 
 @dataclass
@@ -104,7 +104,7 @@ def model_file_path(
         return Path(root) / relative_path
     if not str(comfyui_dir).strip() or not entry.type:
         return None
-    return Path(comfyui_dir) / "models" / entry.type / relative_path
+    return models_dir(comfyui_dir) / entry.type / relative_path
 
 
 def reverse_lookup(entries: list[MapEntry]) -> dict[str, str]:

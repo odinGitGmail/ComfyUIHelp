@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .table_sort import SORT_ROLE, SortKeyItem, enable_header_sort
+
 
 @dataclass
 class ConflictRow:
@@ -35,7 +37,6 @@ class CutConflictDialog(QDialog):
         self.setWindowTitle("同名文件")
         self.resize(980, 460)
         self._rows = rows
-        self._checks: list[QCheckBox] = []
 
         tip = QLabel(
             "二次安装（映射里已有同类型同原名）只能勾选忽略，不能改路径再装。"
@@ -48,16 +49,20 @@ class CutConflictDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["忽略", "原因", "类型", "原名", "路径+名称"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setVisible(False)
+        enable_header_sort(self.table)
 
         for index, row in enumerate(rows):
             box = QCheckBox()
             box.setChecked(row.ignore)
+            mark = SortKeyItem()
+            mark.setData(SORT_ROLE, 1 if row.ignore else 0)
+            box.toggled.connect(lambda checked, item=mark: item.setData(SORT_ROLE, 1 if checked else 0))
+            self.table.setItem(index, 0, mark)
             holder = QWidget()
             lay = QVBoxLayout(holder)
             lay.setContentsMargins(8, 0, 0, 0)
             lay.addWidget(box)
             self.table.setCellWidget(index, 0, holder)
-            self._checks.append(box)
 
             reason = QTableWidgetItem(row.detail)
             reason.setFlags(reason.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -74,6 +79,8 @@ class CutConflictDialog(QDialog):
             self.table.setItem(index, 3, original)
 
             path_item = QTableWidgetItem(row.user_path)
+            path_item.setData(Qt.ItemDataRole.UserRole, row.kind)
+            path_item.setData(Qt.ItemDataRole.UserRole + 1, row.ui_type)
             if row.kind == "mapped":
                 path_item.setFlags(path_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(index, 4, path_item)
@@ -95,18 +102,26 @@ class CutConflictDialog(QDialog):
 
     def result_rows(self) -> list[ConflictRow]:
         result: list[ConflictRow] = []
-        for index, row in enumerate(self._rows):
+        for index in range(self.table.rowCount()):
             path_item = self.table.item(index, 4)
-            path = path_item.text().strip().replace("\\", "/") if path_item else row.user_path
+            reason = self.table.item(index, 1)
+            typ = self.table.item(index, 2)
+            original = self.table.item(index, 3)
+            holder = self.table.cellWidget(index, 0)
+            checked = False
+            if holder is not None:
+                box = holder.findChild(QCheckBox)
+                checked = bool(box and box.isChecked())
+            path = path_item.text().strip().replace("\\", "/") if path_item else ""
             result.append(
                 ConflictRow(
-                    kind=row.kind,
-                    ui_type=row.ui_type,
-                    model_type=row.model_type,
-                    original=row.original,
+                    kind=str(path_item.data(Qt.ItemDataRole.UserRole) or "") if path_item else "",
+                    ui_type=str(path_item.data(Qt.ItemDataRole.UserRole + 1) or "") if path_item else "",
+                    model_type=typ.text() if typ else "",
+                    original=original.text() if original else "",
                     user_path=path,
-                    detail=row.detail,
-                    ignore=self._checks[index].isChecked(),
+                    detail=reason.text() if reason else "",
+                    ignore=checked,
                 )
             )
         return result

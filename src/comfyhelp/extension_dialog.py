@@ -1,0 +1,1252 @@
+"""扩展管理：已安装列表、GitHub 搜索安装、切换提交。"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QGuiApplication
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QProgressDialog,
+    QPushButton,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .table_sort import SORT_ROLE, SortKeyItem, enable_header_sort, resort_table
+from .extension_manager import (
+    ExtensionInfo,
+    GitCommit,
+    GithubRepo,
+    checkout,
+    clone_repo,
+    custom_nodes_dir,
+    GitStopped,
+    git_available,
+    is_behind,
+    list_folder_paths,
+    load_extension_cache,
+    load_switch_commits,
+    normalize_github_url,
+    upsert_extension_cache,
+    read_extension,
+    save_extension_cache,
+    search_github,
+    set_enabled,
+    uninstall,
+    update_repo,
+)
+
+_YELLOW = QColor("#e6c200")
+_SEARCH_INTERVAL = 3
+
+
+class _ScanWorker(QThread):
+    """只读还没有写进配置的扩展，不访问网络。每读完一个就交出去保存。"""
+
+    one = Signal(object)
+
+    def __init__(self, folders: list[Path]) -> None:
+        super().__init__()
+        self._folders = folders
+
+    def run(self) -> None:
+        for folder in self._folders:
+            if self.isInterruptionRequested():
+                return
+            self.one.emit(read_extension(folder))
+
+
+class _HistoryWorker(QThread):
+    finished_ok = Signal(list)
+    finished_err = Signal(str)
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self._path = path
+
+    def run(self) -> None:
+        try:
+            self.finished_ok.emit(load_switch_commits(self._path))
+        except RuntimeError as exc:
+            self.finished_err.emit(str(exc))
+
+
+class _RemoteWorker(QThread):
+    one = Signal(str, bool)
+
+    def __init__(self, items: list[ExtensionInfo]) -> None:
+        super().__init__()
+        self._items = items
+
+    def run(self) -> None:
+        for item in self._items:
+            if self.isInterruptionRequested():
+                return
+            if not item.is_git:
+                continue
+            behind = is_behind(item.path, item.commit_full)
+            if behind is None:
+                continue
+            self.one.emit(str(item.path), behind)
+
+
+class _SearchWorker(QThread):
+    finished_ok = Signal(list)
+    finished_err = Signal(str)
+
+    def __init__(self, query: str) -> None:
+        super().__init__()
+        self._query = query
+
+    def run(self) -> None:
+        try:
+            self.finished_ok.emit(search_github(self._query))
+        except RuntimeError as exc:
+            self.finished_err.emit(str(exc))
+
+
+class _CloneWorker(QThread):
+    progress = Signal(int)
+    finished_ok = Signal(str)
+    finished_err = Signal(str)
+
+    def __init__(self, url: str, root: Path) -> None:
+        super().__init__()
+        self._url = url
+        self._root = root
+
+    def run(self) -> None:
+        try:
+            dest = clone_repo(self._url, self._root, self.progress.emit)
+            self.finished_ok.emit(dest.name)
+        except GitStopped:
+            return
+        except (RuntimeError, FileExistsError, OSError) as exc:
+            self.finished_err.emit(str(exc))
+
+
+@dataclass
+class _BatchRow:
+    name: str
+    repos: list[GithubRepo] = field(default_factory=list)
+    error: str = ""
+
+
+class _BatchSearchWorker(QThread):
+    """按文件中的名字逐个搜索，并把当时的仓库地址一并带回。"""
+
+    progress = Signal(int, int, str, str)
+    one = Signal(int, object, str)
+
+    def __init__(self, names: list[str]) -> None:
+        super().__init__()
+        self._names = names
+
+    def run(self) -> None:
+        stop_reason = ""
+        total = len(self._names)
+        for index, name in enumerate(self._names):
+            if self.isInterruptionRequested():
+                return
+            self.progress.emit(index, total, name, "search")
+            if stop_reason:
+                self.one.emit(index, [], stop_reason)
+                continue
+            try:
+                repos = search_github(name, limit=15)
+                self.one.emit(index, repos, "")
+            except RuntimeError as exc:
+                message = str(exc)
+                self.one.emit(index, [], message)
+                if "次数过多" in message:
+                    stop_reason = message
+            if index + 1 >= total or stop_reason:
+                continue
+            self.progress.emit(index, total, name, "wait")
+            waited = 0.0
+            while waited < _SEARCH_INTERVAL:
+                if self.isInterruptionRequested():
+                    return
+                time.sleep(0.2)
+                waited += 0.2
+
+
+class _BatchCloneWorker(QThread):
+    """只按已经记下的地址克隆，不再搜索。每装好一个就把记录交出去写入配置。"""
+
+    progress = Signal(str)
+    percent = Signal(int)
+    one_installed = Signal(object)
+    finished_done = Signal(object, object)
+
+    def __init__(self, jobs: list[tuple[str, str]], root: Path) -> None:
+        super().__init__()
+        self._jobs = jobs
+        self._root = root
+
+    def run(self) -> None:
+        installed: list[str] = []
+        failed: list[tuple[str, str]] = []
+        for name, url in self._jobs:
+            if self.isInterruptionRequested():
+                failed.append((name, "已取消"))
+                continue
+            self.progress.emit(f"正在安装 {name}")
+            try:
+                dest = clone_repo(url, self._root, self.percent.emit)
+                info = read_extension(dest)
+                upsert_extension_cache(self._root, info)
+                installed.append(dest.name)
+                self.one_installed.emit(info)
+            except GitStopped:
+                failed.append((name, "已取消"))
+                break
+            except (RuntimeError, FileExistsError, OSError) as exc:
+                failed.append((name, str(exc)))
+        self.finished_done.emit(installed, failed)
+
+
+class _UpdateWorker(QThread):
+    progress = Signal(str)
+    finished_ok = Signal(list)
+
+    def __init__(self, items: list[ExtensionInfo]) -> None:
+        super().__init__()
+        self._items = items
+
+    def run(self) -> None:
+        lines: list[str] = []
+        for item in self._items:
+            self.progress.emit(f"正在更新 {item.name}")
+            try:
+                update_repo(item.path)
+                lines.append(f"{item.name}：已更新")
+            except GitStopped:
+                break
+            except (RuntimeError, OSError) as exc:
+                lines.append(f"{item.name}：{exc}")
+        self.finished_ok.emit(lines)
+
+
+class ExtensionDialog(QDialog):
+    def __init__(self, comfyui_dir: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("扩展管理")
+        self.resize(1100, 640)
+        self._root = custom_nodes_dir(comfyui_dir)
+        self._items: list[ExtensionInfo] = []
+        self._scan_id = 0
+        self._scan: _ScanWorker | None = None
+        self._history: _HistoryWorker | None = None
+        self._remote: _RemoteWorker | None = None
+        self._search_again = False
+        self._search_token = 0
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(400)
+        self._search_timer.timeout.connect(self._start_search)
+        self._search: _SearchWorker | None = None
+        self._clone_worker: _CloneWorker | None = None
+        self._update: _UpdateWorker | None = None
+        self._batch_search: _BatchSearchWorker | None = None
+        self._batch_clone: _BatchCloneWorker | None = None
+        self._batch_progress_dlg: QProgressDialog | None = None
+        self._batch_rows: list[_BatchRow] = []
+        self._batch_skipped: list[tuple[str, str]] = []
+        self._filling = False
+
+        tip = QLabel("启用、安装、更新或切换版本之后，要重启 ComfyUI 才会生效。版本号为黄色表示远端有更新的提交。")
+        tip.setWordWrap(True)
+        self.path_label = QLabel(f"节点目录：{self._root}")
+        self.path_label.setWordWrap(True)
+        self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self._active_bar: QProgressBar | None = None
+        self._clone_row: int | None = None
+        self._clone_mark = ""
+
+        tabs = QTabWidget()
+        tabs.addTab(self._build_installed(), "已安装")
+        tabs.addTab(self._build_search(), "安装新扩展")
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.path_label)
+        layout.addWidget(tip)
+        if not git_available():
+            warn = QLabel("没有找到 git。列表仍可查看，安装、更新和切换版本不可用。")
+            warn.setWordWrap(True)
+            layout.addWidget(warn)
+        layout.addWidget(tabs, stretch=1)
+        layout.addWidget(self.status)
+
+        if not self._root.is_dir():
+            self.status.setText("上面的节点目录不存在。custom_nodes 应与 models 同级。")
+        else:
+            self._reload_local()
+
+    def _build_installed(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        top = QHBoxLayout()
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText("搜索已安装插件…")
+        self.filter_edit.textChanged.connect(self._apply_filter)
+        top.addWidget(self.filter_edit, stretch=1)
+        btn_refresh = QPushButton("刷新列表")
+        btn_refresh.clicked.connect(self._reload_local)
+        top.addWidget(btn_refresh)
+        self.btn_update_all = QPushButton("一键更新")
+        self.btn_update_all.clicked.connect(self._update_all)
+        top.addWidget(self.btn_update_all)
+        layout.addLayout(top)
+
+        self.table = QTableWidget(0, 9)
+        self.table.setHorizontalHeaderLabels(
+            ["启用", "插件名", "远端地址", "当前分支", "版本 ID", "更新日期", "最新", "切换版本", "卸载"]
+        )
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        _user_columns(self.table, {0: 52, 1: 220, 2: 280, 3: 90, 4: 100, 5: 170, 6: 72, 7: 88, 8: 64})
+        enable_header_sort(self.table, lambda: self._apply_filter(self.filter_edit.text()))
+        self.table.itemChanged.connect(self._on_enabled_changed)
+        layout.addWidget(self.table, stretch=1)
+        return page
+
+    def _build_search(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        row = QHBoxLayout()
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("在 GitHub 上搜索仓库名或说明，输入超过 1 个字母即开始")
+        self.search_edit.textChanged.connect(self._schedule_search)
+        self.search_edit.returnPressed.connect(self._start_search)
+        row.addWidget(self.search_edit, stretch=1)
+        self.btn_search = QPushButton("搜索")
+        self.btn_search.clicked.connect(self._start_search)
+        row.addWidget(self.btn_search)
+        layout.addLayout(row)
+
+        self.search_table = QTableWidget(0, 5)
+        self.search_table.setHorizontalHeaderLabels(["插件名", "简介", "Star", "安装", "状态"])
+        self.search_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.search_table.verticalHeader().setVisible(False)
+        self.search_table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        _user_columns(self.search_table, {0: 220, 1: 360, 2: 100, 3: 72, 4: 400})
+        status_header = self.search_table.horizontalHeader()
+        status_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        status_header.resizeSection(2, 100)
+        status_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        status_header.resizeSection(4, 400)
+        enable_header_sort(self.search_table)
+        layout.addWidget(self.search_table, stretch=1)
+
+        url_row = QHBoxLayout()
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("GitHub 仓库地址，例如 https://github.com/owner/repo")
+        url_row.addWidget(self.url_edit, stretch=1)
+        self.btn_url = QPushButton("安装")
+        self.btn_url.clicked.connect(self._install_url)
+        self.url_bar = _clone_bar()
+        url_row.addWidget(self.btn_url)
+        url_row.addWidget(self.url_bar)
+        self.btn_batch = QPushButton("批量安装")
+        self.btn_batch.clicked.connect(self._batch_install)
+        self.batch_bar = _clone_bar()
+        url_row.addWidget(self.btn_batch)
+        url_row.addWidget(self.batch_bar)
+        layout.addLayout(url_row)
+        return page
+
+    def _reload_local(self) -> None:
+        if self._remote and self._remote.isRunning():
+            self._remote.requestInterruption()
+        if self._scan and self._scan.isRunning():
+            self._scan.requestInterruption()
+        self._scan_id += 1
+        scan = self._scan_id
+        folders = list_folder_paths(self._root)
+        saved = load_extension_cache(self._root)
+        ready: list[ExtensionInfo] = []
+        missing: list[Path] = []
+        for folder in folders:
+            item = saved.get(folder.name)
+            if item is None:
+                missing.append(folder)
+                continue
+            item.path = folder
+            item.behind = None
+            ready.append(item)
+        self._items = ready
+        self._fill_table()
+        known = {folder.name for folder in folders}
+        removed = [name for name in saved if name not in known]
+        if not missing:
+            if removed:
+                self._store()
+            self.status.setText(f"已从配置载入 {len(ready)} 个扩展，正在比较远端版本…")
+            self._start_remote_check(scan)
+            return
+        self.status.setText(f"配置里已有 {len(ready)} 个，还有 {len(missing)} 个要补进配置…")
+        self._scan = _ScanWorker(missing)
+        self._scan.one.connect(lambda item, token=scan: self._scan_one(token, item))
+        self._scan.finished.connect(lambda token=scan: self._scan_finished(token))
+        self._scan.start()
+
+    def _scan_one(self, token: int, item: object) -> None:
+        if token != self._scan_id or not isinstance(item, ExtensionInfo):
+            return
+        self._items = [old for old in self._items if old.path.name != item.path.name]
+        self._items.append(item)
+        self._items.sort(key=lambda row: row.name.lower())
+        self._store()
+        self._fill_table()
+
+    def _scan_finished(self, token: int) -> None:
+        if token != self._scan_id:
+            return
+        self._start_remote_check(token)
+
+    def _store(self) -> None:
+        save_extension_cache(self._root, self._items)
+
+    def _replace_item(self, fresh: ExtensionInfo) -> None:
+        self._items = [fresh if item.name == fresh.name else item for item in self._items]
+        if all(item.name != fresh.name for item in self._items):
+            self._items.append(fresh)
+        self._items.sort(key=lambda item: item.name.lower())
+        self._store()
+
+    def _start_remote_check(self, scan: int) -> None:
+        git_items = [item for item in self._items if item.is_git]
+        if not git_items:
+            self.status.setText(f"共 {len(self._items)} 个扩展")
+            return
+        self.status.setText(f"已载入 {len(self._items)} 个扩展，正在比较远端版本…")
+        self._remote = _RemoteWorker(git_items)
+        self._remote.one.connect(lambda path, behind, token=scan: self._mark_behind_scan(token, path, behind))
+        self._remote.finished.connect(lambda token=scan: self._remote_finished_scan(token))
+        self._remote.start()
+
+    def _fill_table(self) -> None:
+        self._filling = True
+        self.table.blockSignals(True)
+        self.table.setRowCount(0)
+        for item in self._items:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            mark = SortKeyItem()
+            mark.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            mark.setCheckState(Qt.CheckState.Checked if item.enabled else Qt.CheckState.Unchecked)
+            mark.setData(Qt.ItemDataRole.UserRole, str(item.path))
+            self.table.setItem(row, 0, mark)
+            self.table.setItem(row, 1, QTableWidgetItem(item.name))
+            self.table.setItem(row, 2, QTableWidgetItem(item.remote))
+            self.table.setItem(row, 3, QTableWidgetItem(item.branch))
+            version = QTableWidgetItem(item.commit)
+            self._paint_version(version, item.behind)
+            self.table.setItem(row, 4, version)
+            self.table.setItem(row, 5, QTableWidgetItem(item.updated))
+            state = QTableWidgetItem(self._state_text(item))
+            self._paint_version(state, item.behind)
+            self.table.setItem(row, 6, state)
+            if item.is_git:
+                btn = QPushButton("切换版本")
+                btn.clicked.connect(lambda _checked=False, button=btn: self._open_versions(self._path_at(self._widget_row(self.table, 7, button))))
+                self.table.setCellWidget(row, 7, btn)
+            remove = QPushButton("卸载")
+            remove.clicked.connect(lambda _checked=False, button=remove: self._uninstall(self._path_at(self._widget_row(self.table, 8, button))))
+            self.table.setCellWidget(row, 8, remove)
+        self.table.blockSignals(False)
+        self._filling = False
+        resort_table(self.table)
+        self._apply_filter(self.filter_edit.text())
+
+    def _state_text(self, item: ExtensionInfo) -> str:
+        if not item.is_git:
+            return "不是 git 仓库"
+        if item.behind is None:
+            return ""
+        return "可更新" if item.behind else "最新"
+
+    def _paint_version(self, cell: QTableWidgetItem, behind: bool | None) -> None:
+        if behind:
+            cell.setForeground(QBrush(_YELLOW))
+
+    def _apply_filter(self, text: str) -> None:
+        key = text.strip().lower()
+        for row in range(self.table.rowCount()):
+            name = self.table.item(row, 1)
+            shown = not key or (name is not None and key in name.text().lower())
+            self.table.setRowHidden(row, not shown)
+
+    def _path_at(self, row: int) -> Path:
+        if row < 0:
+            return Path()
+        mark = self.table.item(row, 0)
+        return Path(str(mark.data(Qt.ItemDataRole.UserRole) or "")) if mark else Path()
+
+    def closeEvent(self, event) -> None:
+        for worker in (
+            self._remote,
+            self._scan,
+            self._history,
+            self._search,
+            self._clone_worker,
+            self._update,
+            self._batch_search,
+            self._batch_clone,
+        ):
+            if worker is not None and worker.isRunning():
+                worker.requestInterruption()
+                worker.wait(1500)
+        super().closeEvent(event)
+
+    def _row_of(self, path: str) -> int:
+        for row in range(self.table.rowCount()):
+            mark = self.table.item(row, 0)
+            if mark and mark.data(Qt.ItemDataRole.UserRole) == path:
+                return row
+        return -1
+
+    def _item_of(self, path: Path) -> ExtensionInfo | None:
+        key = str(path)
+        for item in self._items:
+            if str(item.path) == key:
+                return item
+        return None
+
+    def _mark_behind_scan(self, token: int, path: str, behind: bool) -> None:
+        if token != self._scan_id:
+            return
+        self._mark_behind(path, behind)
+
+    def _remote_finished_scan(self, token: int) -> None:
+        if token != self._scan_id:
+            return
+        self._remote_finished()
+
+    def _mark_behind(self, path: str, behind: bool) -> None:
+        item = self._item_of(Path(path))
+        if item is None:
+            return
+        item.behind = behind
+        row = self._row_of(path)
+        if row < 0:
+            return
+        version = self.table.item(row, 4)
+        state = self.table.item(row, 6)
+        if version is not None:
+            self._paint_version(version, behind)
+        if state is not None:
+            state.setText("可更新" if behind else "最新")
+            self._paint_version(state, behind)
+
+    def _remote_finished(self) -> None:
+        behind = sum(1 for item in self._items if item.behind)
+        self.status.setText(f"共 {len(self._items)} 个扩展，{behind} 个可更新")
+
+    def _on_enabled_changed(self, changed: QTableWidgetItem) -> None:
+        if self._filling or changed.column() != 0:
+            return
+        path = Path(str(changed.data(Qt.ItemDataRole.UserRole) or ""))
+        enabled = changed.checkState() == Qt.CheckState.Checked
+        try:
+            dest = set_enabled(path, enabled)
+        except (OSError, FileExistsError) as exc:
+            QMessageBox.warning(self, "提示", str(exc))
+            self._reload_local()
+            return
+        changed.setData(Qt.ItemDataRole.UserRole, str(dest))
+        item = self._item_of(path)
+        if item is not None:
+            item.path = dest
+            item.enabled = enabled
+            self._store()
+        self.status.setText(f"{'已启用' if enabled else '已停用'} {dest.name}。重启 ComfyUI 后生效。")
+
+    def _uninstall(self, path: Path) -> None:
+        current = self._item_of(path)
+        target = current.path if current is not None else path
+        answer = QMessageBox.question(
+            self,
+            "卸载",
+            f"将删除 {target}，文件不能恢复。是否继续？",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.status.setText("正在停止未完成的 git…")
+        if self._remote is not None and self._remote.isRunning():
+            self._remote.requestInterruption()
+            self._remote.wait(3000)
+        try:
+            uninstall(target)
+        except OSError as exc:
+            QMessageBox.warning(self, "卸载失败", str(exc))
+            return
+        self._items = [item for item in self._items if item.path != target and item.name != target.name.removesuffix(".disabled")]
+        self._store()
+        self._fill_table()
+        self.status.setText(f"已卸载 {target.name}")
+
+    def _open_versions(self, path: Path) -> None:
+        if self._history and self._history.isRunning():
+            return
+        current = self._item_of(path)
+        target = current.path if current is not None else path
+        self._history_head = current.commit_full if current is not None else ""
+        self._history_path = target
+        self.status.setText("正在读取远端提交…")
+        self._history = _HistoryWorker(target)
+        self._history.finished_ok.connect(self._history_ok)
+        self._history.finished_err.connect(self._history_err)
+        self._history.start()
+
+    def _history_ok(self, rows: list) -> None:
+        commits_rows = [item for item in rows if isinstance(item, GitCommit)]
+        dlg = _VersionDialog(self._history_path, commits_rows, self._history_head, self)
+        if dlg.exec():
+            self._replace_item(read_extension(self._history_path))
+            self._fill_table()
+            self._scan_id += 1
+            self._start_remote_check(self._scan_id)
+
+    def _history_err(self, message: str) -> None:
+        self.status.setText(message)
+        QMessageBox.warning(self, "提示", message)
+
+    def _update_all(self) -> None:
+        if self._update and self._update.isRunning():
+            return
+        targets = [item for item in self._items if item.behind and item.is_git]
+        if not targets:
+            QMessageBox.information(self, "提示", "没有可更新的扩展。黄色版本号才需要更新。")
+            return
+        answer = QMessageBox.question(self, "一键更新", f"将更新 {len(targets)} 个扩展。是否继续？")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.status.setText("正在停止未完成的 git…")
+        if self._remote is not None and self._remote.isRunning():
+            self._remote.requestInterruption()
+            self._remote.wait(3000)
+        self.btn_update_all.setEnabled(False)
+        self._update = _UpdateWorker(targets)
+        self._update.progress.connect(self.status.setText)
+        self._update.finished_ok.connect(self._update_done)
+        self._update.start()
+
+    def _update_done(self, lines: list) -> None:
+        self.btn_update_all.setEnabled(True)
+        QMessageBox.information(self, "一键更新", "\n".join(lines[:20]))
+        for item in list(self._items):
+            if item.path.is_dir():
+                fresh = read_extension(item.path)
+                self._replace_item(fresh)
+        self._fill_table()
+        self._scan_id += 1
+        self._start_remote_check(self._scan_id)
+
+    def _schedule_search(self, text: str) -> None:
+        self._search_timer.stop()
+        if len(text.strip()) <= 1:
+            self._search_token += 1
+            self.search_table.setRowCount(0)
+            return
+        self._search_timer.start()
+
+    def _start_search(self) -> None:
+        self._search_timer.stop()
+        query = self.search_edit.text().strip()
+        if len(query) <= 1:
+            return
+        if self._search and self._search.isRunning():
+            self._search_again = True
+            return
+        self._search_again = False
+        self._search_token += 1
+        token = self._search_token
+        self.btn_search.setEnabled(False)
+        self.status.setText(f"正在搜索 GitHub：{query}")
+        self._search = _SearchWorker(query)
+        self._search.finished_ok.connect(lambda repos, mark=token: self._show_repos(repos, mark))
+        self._search.finished_err.connect(lambda message, mark=token: self._search_failed(message, mark))
+        self._search.start()
+
+    def _show_repos(self, repos: list, token: int | None = None) -> None:
+        if token is not None and token != self._search_token:
+            return
+        self.btn_search.setEnabled(True)
+        if self._search_again:
+            self._search_again = False
+            self._start_search()
+            return
+        self.search_table.setRowCount(0)
+        installed = self._installed_repo_names()
+        for repo in repos:
+            if not isinstance(repo, GithubRepo):
+                continue
+            row = self.search_table.rowCount()
+            self.search_table.insertRow(row)
+            self.search_table.setItem(row, 0, QTableWidgetItem(repo.full_name))
+            desc = QTableWidgetItem(repo.description or "（无简介）")
+            desc.setToolTip(repo.description)
+            self.search_table.setItem(row, 1, desc)
+            stars = SortKeyItem(str(repo.stars))
+            stars.setData(SORT_ROLE, repo.stars)
+            stars.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.search_table.setItem(row, 2, stars)
+            already = repo.full_name.lower() in installed
+            btn = QPushButton("安装")
+            btn.setEnabled(not already)
+            btn.setProperty("clone_url", repo.clone_url)
+            btn.clicked.connect(lambda _checked=False, url=repo.clone_url, button=btn: self._clone_row_url(url, self._widget_row(self.search_table, 3, button)))
+            self.search_table.setCellWidget(row, 3, btn)
+            state = QTableWidgetItem("已安装" if already else "未安装")
+            state.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.search_table.setItem(row, 4, state)
+        resort_table(self.search_table)
+        self.status.setText(f"GitHub 返回 {self.search_table.rowCount()} 个仓库")
+
+    def _installed_repo_names(self) -> set[str]:
+        """已安装扩展的 owner/仓库。只从本地记录的远端地址解析，不用搜索关键字。"""
+        found: set[str] = set()
+        for item in self._items:
+            normalized = normalize_github_url(item.remote)
+            if not normalized:
+                continue
+            name = normalized.removeprefix("https://github.com/").removesuffix(".git")
+            if name:
+                found.add(name.lower())
+        return found
+
+    def _search_failed(self, message: str, token: int | None = None) -> None:
+        if token is not None and token != self._search_token:
+            return
+        self.btn_search.setEnabled(True)
+        if self._search_again:
+            self._search_again = False
+            self._start_search()
+            return
+        self.status.setText(message)
+        QMessageBox.warning(self, "搜索失败", message)
+
+    def _install_url(self) -> None:
+        self._clone_row = None
+        self._clone(self.url_edit.text().strip(), self.url_bar)
+
+    def _widget_row(self, table: QTableWidget, column: int, widget: QWidget) -> int:
+        for row in range(table.rowCount()):
+            if table.cellWidget(row, column) is widget:
+                return row
+        return -1
+
+    def _clone_search_row(self) -> int:
+        url = self._clone_mark
+        if not url:
+            return -1
+        for row in range(self.search_table.rowCount()):
+            button = self.search_table.cellWidget(row, 3)
+            if isinstance(button, QPushButton) and button.property("clone_url") == url:
+                return row
+        return -1
+
+    def _clone_row_url(self, url: str, row: int) -> None:
+        if row < 0 or row >= self.search_table.rowCount():
+            return
+        if self._clone_worker and self._clone_worker.isRunning():
+            QMessageBox.information(self, "提示", "正在安装，请稍候。")
+            return
+        bar = _clone_bar()
+        bar.setFixedWidth(max(1, int(self.search_table.columnWidth(4) * 0.95)))
+        wrap = QWidget()
+        wrap_row = QHBoxLayout(wrap)
+        wrap_row.setContentsMargins(0, 2, 0, 2)
+        wrap_row.addStretch(1)
+        wrap_row.addWidget(bar)
+        wrap_row.addStretch(1)
+        self.search_table.takeItem(row, 4)
+        self.search_table.removeCellWidget(row, 4)
+        self.search_table.setCellWidget(row, 4, wrap)
+        self._clone_row = row
+        self._clone_mark = url
+        self._clone(url, bar)
+
+    def _clone(self, url: str, bar: QProgressBar) -> None:
+        if self._clone_worker and self._clone_worker.isRunning():
+            QMessageBox.information(self, "提示", "正在安装，请稍候。")
+            return
+        if not url:
+            return
+        self.btn_url.setEnabled(False)
+        self.status.setText("正在克隆…")
+        self._show_clone_bar(bar)
+        self._clone_worker = _CloneWorker(url, self._root)
+        self._clone_worker.progress.connect(self._clone_percent)
+        self._clone_worker.finished_ok.connect(self._clone_ok)
+        self._clone_worker.finished_err.connect(self._clone_err)
+        self._clone_worker.start()
+
+    def _show_clone_bar(self, bar: QProgressBar) -> None:
+        self._hide_clone_bar()
+        self._active_bar = bar
+        bar.setRange(0, 0)
+        bar.setVisible(True)
+
+    def _clone_percent(self, value: int) -> None:
+        bar = self._active_bar
+        if bar is None:
+            return
+        try:
+            if bar.maximum() != 100:
+                bar.setRange(0, 100)
+            bar.setValue(value)
+        except RuntimeError:
+            self._active_bar = None
+
+    def _hide_clone_bar(self) -> None:
+        bar = self._active_bar
+        self._active_bar = None
+        if bar is None:
+            return
+        try:
+            bar.setVisible(False)
+            bar.setRange(0, 100)
+            bar.setValue(0)
+        except RuntimeError:
+            return
+
+    def _clone_ok(self, name: str) -> None:
+        self._mark_search_installed()
+        self._hide_clone_bar()
+        self.btn_url.setEnabled(True)
+        dest = self._root / name
+        if dest.is_dir():
+            self._replace_item(read_extension(dest))
+            self._fill_table()
+        self.status.setText(f"已安装 {name}。重启 ComfyUI 后才会加载。")
+        self._scan_id += 1
+        self._start_remote_check(self._scan_id)
+
+    def _mark_search_installed(self) -> None:
+        row = self._clone_search_row()
+        self._clone_row = None
+        self._clone_mark = ""
+        if row is None or row < 0 or row >= self.search_table.rowCount():
+            return
+        self._active_bar = None
+        self.search_table.removeCellWidget(row, 4)
+        done = QTableWidgetItem("已安装")
+        done.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.search_table.setItem(row, 4, done)
+        button = self.search_table.cellWidget(row, 3)
+        if isinstance(button, QPushButton):
+            button.setEnabled(False)
+
+    def _clone_err(self, message: str) -> None:
+        row = self._clone_search_row()
+        self._clone_row = None
+        self._clone_mark = ""
+        self._active_bar = None
+        if row is not None and 0 <= row < self.search_table.rowCount():
+            self.search_table.removeCellWidget(row, 4)
+            state = QTableWidgetItem("未安装")
+            state.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.search_table.setItem(row, 4, state)
+        self._hide_clone_bar()
+        self.btn_url.setEnabled(True)
+        self.status.setText(message)
+        QMessageBox.warning(self, "安装失败", message)
+
+    def _batch_install(self) -> None:
+        if not git_available():
+            QMessageBox.warning(self, "提示", "没有找到 git，不能安装扩展。")
+            return
+        if self._batch_busy() or (self._clone_worker is not None and self._clone_worker.isRunning()):
+            QMessageBox.information(self, "提示", "正在安装或搜索，请稍候。")
+            return
+        path, _selected = QFileDialog.getOpenFileName(
+            self,
+            "选择扩展名单",
+            "",
+            "文本文件 (*.txt);;所有文件 (*.*)",
+        )
+        if not path:
+            return
+        try:
+            names = _read_extension_names(Path(path))
+        except OSError as exc:
+            QMessageBox.warning(self, "无法读取文件", str(exc))
+            return
+        if not names:
+            QMessageBox.information(self, "提示", "文件里没有扩展名。每行写一个。")
+            return
+        self._batch_rows = [_BatchRow(name) for name in names]
+        self._batch_skipped = []
+        self.btn_batch.setEnabled(False)
+        self._open_batch_progress(len(names))
+        self.status.setText(f"正在搜索 1/{len(names)}：{names[0]}")
+        self._batch_search = _BatchSearchWorker(names)
+        self._batch_search.progress.connect(self._batch_progress)
+        self._batch_search.one.connect(self._batch_one)
+        self._batch_search.finished.connect(self._batch_search_done)
+        self._batch_search.start()
+
+    def _open_batch_progress(self, total: int) -> None:
+        dialog = QProgressDialog(f"0/{total} 准备搜索", "取消", 0, total, self)
+        dialog.setWindowTitle("批量搜索")
+        dialog.setMinimumWidth(460)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setValue(0)
+        dialog.canceled.connect(self._cancel_batch_search)
+        dialog.show()
+        self._batch_progress_dlg = dialog
+
+    def _cancel_batch_search(self) -> None:
+        if self._batch_search is not None and self._batch_search.isRunning():
+            self._batch_search.requestInterruption()
+
+    def _close_batch_progress(self) -> None:
+        dialog = self._batch_progress_dlg
+        self._batch_progress_dlg = None
+        if dialog is None:
+            return
+        try:
+            dialog.canceled.disconnect(self._cancel_batch_search)
+        except (RuntimeError, TypeError):
+            pass
+        dialog.close()
+
+    def _batch_busy(self) -> bool:
+        return any(
+            worker is not None and worker.isRunning()
+            for worker in (self._batch_search, self._batch_clone)
+        )
+
+    def _batch_progress(self, index: int, total: int, name: str, phase: str) -> None:
+        done = index + 1
+        text = f"{done}/{total} 正在搜索 {name}"
+        self.status.setText(text)
+        dialog = self._batch_progress_dlg
+        if dialog is None:
+            return
+        dialog.setLabelText(text)
+        dialog.setMaximum(total)
+        dialog.setValue(index if phase == "search" else done)
+
+    def _batch_one(self, index: int, repos: object, error: str) -> None:
+        if index < 0 or index >= len(self._batch_rows):
+            return
+        row = self._batch_rows[index]
+        found = [item for item in repos if isinstance(item, GithubRepo)] if isinstance(repos, list) else []
+        row.repos = _rank_repos(row.name, found)
+        row.error = error
+
+    def _batch_search_done(self) -> None:
+        self.btn_batch.setEnabled(True)
+        canceled = self._batch_progress_dlg is not None and self._batch_progress_dlg.wasCanceled()
+        self._close_batch_progress()
+        worker = self._batch_search
+        if canceled or (worker is not None and worker.isInterruptionRequested()):
+            self.status.setText("已取消批量搜索")
+            return
+        if not self.isVisible() or not self._batch_rows:
+            return
+        dialog = _BatchPickDialog(self._batch_rows, self)
+        if not dialog.exec():
+            self.status.setText("已取消批量安装")
+            return
+        jobs, failed = dialog.choices()
+        self._batch_skipped = failed
+        if not jobs:
+            self._show_batch_result(0, failed)
+            return
+        self.btn_batch.setEnabled(False)
+        self.status.setText(f"正在安装 {jobs[0][0]}")
+        self._batch_clone = _BatchCloneWorker(jobs, self._root)
+        self._show_clone_bar(self.batch_bar)
+        self._batch_clone.progress.connect(self._batch_clone_progress)
+        self._batch_clone.percent.connect(self._clone_percent)
+        self._batch_clone.one_installed.connect(self._batch_store_one)
+        self._batch_clone.finished_done.connect(self._batch_clone_done)
+        self._batch_clone.start()
+
+    def _batch_clone_progress(self, text: str) -> None:
+        self.status.setText(text)
+        self._show_clone_bar(self.batch_bar)
+
+    def _batch_store_one(self, item: object) -> None:
+        if not isinstance(item, ExtensionInfo):
+            return
+        self._replace_item(item)
+        self._fill_table()
+
+    def _batch_clone_done(self, installed: object, failed: object) -> None:
+        self._hide_clone_bar()
+        self.btn_batch.setEnabled(True)
+        names = [item for item in installed if isinstance(item, str)] if isinstance(installed, list) else []
+        clone_failed = _pairs(failed)
+        if names:
+            self._fill_table()
+            self._scan_id += 1
+            self._start_remote_check(self._scan_id)
+        self._show_batch_result(len(names), self._batch_skipped + clone_failed)
+
+    def _show_batch_result(self, installed_count: int, failed: list[tuple[str, str]]) -> None:
+        if not failed:
+            self.status.setText(f"已安装 {installed_count} 个扩展。重启 ComfyUI 后才会加载。")
+            return
+        lines = [f"{name}：{reason}" for name, reason in failed]
+        self.status.setText(f"已安装 {installed_count} 个，{len(failed)} 个无法安装。")
+        _FailureDialog(installed_count, "\n".join(lines), self).exec()
+
+
+def _clone_bar() -> QProgressBar:
+    bar = QProgressBar()
+    bar.setRange(0, 100)
+    bar.setFixedWidth(78)
+    bar.setTextVisible(True)
+    bar.setVisible(False)
+    return bar
+
+
+def _user_columns(table: QTableWidget, widths: dict[int, int]) -> None:
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    header.setStretchLastSection(False)
+    for index, width in widths.items():
+        header.resizeSection(index, width)
+
+
+class _VersionDialog(QDialog):
+    def __init__(self, path: Path, rows: list[GitCommit], head: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("版本切换")
+        self.resize(760, 480)
+        self._path = path
+        self._changed = False
+        table = QTableWidget(len(rows), 4)
+        table.setHorizontalHeaderLabels(["版本 ID", "更新内容", "日期", "当前"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        table.verticalHeader().setVisible(False)
+        _user_columns(table, {0: 110, 1: 420, 2: 180, 3: 80})
+        enable_header_sort(table)
+        for index, commit in enumerate(rows):
+            table.setItem(index, 0, QTableWidgetItem(commit.short))
+            table.setItem(index, 1, QTableWidgetItem(commit.subject))
+            table.setItem(index, 2, QTableWidgetItem(commit.date))
+            if commit.full == head:
+                table.setItem(index, 3, QTableWidgetItem("当前"))
+                continue
+            btn = QPushButton("切换")
+            btn.clicked.connect(lambda _checked=False, rev=commit.full: self._switch(rev))
+            table.setCellWidget(index, 3, btn)
+        layout = QVBoxLayout(self)
+        layout.addWidget(table, stretch=1)
+        close = QPushButton("关闭")
+        close.clicked.connect(self._close)
+        layout.addWidget(close)
+
+    def _switch(self, revision: str) -> None:
+        answer = QMessageBox.question(self, "切换版本", "切换后需要重启 ComfyUI。是否继续？")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            checkout(self._path, revision)
+        except RuntimeError as exc:
+            QMessageBox.warning(self, "切换失败", str(exc))
+            return
+        self._changed = True
+        self.accept()
+
+    def _close(self) -> None:
+        if self._changed:
+            self.accept()
+        else:
+            self.reject()
+
+
+class _BatchPickDialog(QDialog):
+    """左边是文件中的名字，右边是这次搜索到的仓库。地址存在下拉项里。"""
+
+    def __init__(self, rows: list[_BatchRow], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("批量安装")
+        self.resize(860, 520)
+        self._rows = rows
+        tip = QLabel("下拉框是按文件搜索时记下的仓库。确定后按所选地址安装，不再搜索。选“不安装”会跳过这一行。")
+        tip.setWordWrap(True)
+        self.table = QTableWidget(len(rows), 2)
+        self.table.setHorizontalHeaderLabels(["扩展名", "安装为"])
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        _user_columns(self.table, {0: 260, 1: 540})
+        enable_header_sort(self.table)
+        for index, row in enumerate(rows):
+            name = QTableWidgetItem(row.name)
+            name.setData(Qt.ItemDataRole.UserRole, row.error)
+            name.setData(Qt.ItemDataRole.UserRole + 1, bool(row.repos))
+            self.table.setItem(index, 0, name)
+            combo = QComboBox()
+            combo.setMinimumWidth(480)
+            if row.repos:
+                for repo in row.repos:
+                    combo.addItem(_repo_label(repo), repo.clone_url)
+                    combo.setItemData(combo.count() - 1, repo.clone_url, Qt.ItemDataRole.UserRole)
+                    tip_text = repo.description or repo.clone_url
+                    combo.setItemData(combo.count() - 1, tip_text, Qt.ItemDataRole.ToolTipRole)
+                combo.addItem("不安装", "")
+                combo.setCurrentIndex(0)
+            else:
+                combo.addItem(row.error or "没有匹配的仓库", "")
+                combo.setEnabled(False)
+            self.table.setCellWidget(index, 1, combo)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        ok = QPushButton("确定导入")
+        ok.clicked.connect(self.accept)
+        cancel = QPushButton("取消")
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(ok)
+        buttons.addWidget(cancel)
+        layout = QVBoxLayout(self)
+        layout.addWidget(tip)
+        layout.addWidget(self.table, stretch=1)
+        layout.addLayout(buttons)
+
+    def choices(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        jobs: list[tuple[str, str]] = []
+        failed: list[tuple[str, str]] = []
+        for index in range(self.table.rowCount()):
+            name_item = self.table.item(index, 0)
+            name = name_item.text() if name_item else ""
+            had_repos = bool(name_item.data(Qt.ItemDataRole.UserRole + 1)) if name_item else False
+            error = str(name_item.data(Qt.ItemDataRole.UserRole) or "") if name_item else ""
+            combo = self.table.cellWidget(index, 1)
+            url = ""
+            if isinstance(combo, QComboBox):
+                url = str(combo.currentData(Qt.ItemDataRole.UserRole) or "")
+            if url:
+                jobs.append((name, url))
+                continue
+            if had_repos:
+                continue
+            failed.append((name, error or "没有匹配的仓库"))
+        return jobs, failed
+
+
+class _FailureDialog(QDialog):
+    def __init__(self, installed_count: int, text: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("无法安装的扩展")
+        self.resize(640, 420)
+        self._text = text
+        title = QLabel(f"已安装 {installed_count} 个。下面这些没有装上，可以选中复制。")
+        title.setWordWrap(True)
+        edit = QPlainTextEdit(text)
+        edit.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        edit.setReadOnly(True)
+        copy_btn = QPushButton("复制全部")
+        copy_btn.clicked.connect(self._copy)
+        close = QPushButton("关闭")
+        close.clicked.connect(self.accept)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(copy_btn)
+        buttons.addWidget(close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(title)
+        layout.addWidget(edit, stretch=1)
+        layout.addLayout(buttons)
+
+    def _copy(self) -> None:
+        QGuiApplication.clipboard().setText(self._text)
+
+
+def _read_extension_names(path: Path) -> list[str]:
+    raw = path.read_bytes()
+    text = ""
+    for encoding in ("utf-8-sig", "utf-8", "gbk"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    if not text:
+        text = raw.decode("utf-8", errors="replace")
+    names: list[str] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        name = line.strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+    return names
+
+
+def _rank_repos(query: str, repos: list[GithubRepo]) -> list[GithubRepo]:
+    ranked = list(repos)
+    ranked.sort(key=lambda repo: _match_score(query, repo), reverse=True)
+    return ranked
+
+
+def _match_score(query: str, repo: GithubRepo) -> int:
+    needle = query.strip().lower()
+    repo_name = repo.full_name.rsplit("/", 1)[-1].lower()
+    full_name = repo.full_name.lower()
+    if not needle:
+        return 0
+    if repo_name == needle or full_name == needle:
+        return 100
+    if repo_name.endswith(needle) or needle.endswith(repo_name):
+        return 80
+    if needle in repo_name or repo_name in needle:
+        return 60
+    if needle in full_name:
+        return 40
+    if needle in repo.description.lower():
+        return 20
+    return 0
+
+
+def _repo_label(repo: GithubRepo) -> str:
+    desc = repo.description or "无简介"
+    if len(desc) > 60:
+        desc = desc[:60] + "…"
+    return f"{repo.full_name}  {desc}"
+
+
+def _pairs(value: object) -> list[tuple[str, str]]:
+    if not isinstance(value, list):
+        return []
+    found: list[tuple[str, str]] = []
+    for item in value:
+        if isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str) and isinstance(item[1], str):
+            found.append((item[0], item[1].replace("\n", " ")))
+    return found

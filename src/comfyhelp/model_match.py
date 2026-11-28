@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .folder_catalog import FolderCatalog
 from .model_refs import MODEL_EXTS, ModelRef
+from .paths import models_dir
 
 _SPLIT_RE = re.compile(r"[-._]+")
 
@@ -71,7 +72,7 @@ def list_files_under(root: Path) -> list[str]:
 
 def list_local_models(comfyui_dir: str | Path, model_type: str) -> list[str]:
     """列出内部类型目录下所有模型相对路径（/ 分隔）。"""
-    return sorted(list_files_under(Path(comfyui_dir) / "models" / model_type), key=str.lower)
+    return sorted(list_files_under(models_dir(comfyui_dir) / model_type), key=str.lower)
 
 
 def _file_exists(root: Path, name: str) -> bool:
@@ -88,8 +89,9 @@ def search_roots(comfyui_dir: str | Path, model_type: str, catalog, libraries) -
     internal_names = catalog.internal_dir_names(key) if key else [model_type]
     if not internal_names:
         internal_names = [model_type]
+    models = models_dir(comfyui_dir)
     for name in internal_names:
-        roots.append((Path(comfyui_dir) / "models" / name, "内部"))
+        roots.append((models / name, "内部"))
     canon = catalog.canonical_of(model_type) if catalog is not None else None
     canon = canon or model_type
     official = {item.lower() for item in catalog.all_dir_names()} if catalog is not None else set()

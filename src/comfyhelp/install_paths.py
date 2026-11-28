@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .folder_catalog import FolderCatalog
+from .paths import models_dir
 
 _CONFIG_NAMES = {"configs", "config"}
 
@@ -31,7 +32,7 @@ def split_relative(path: str) -> tuple[list[str] | None, str]:
 
 
 def internal_folder_names(comfyui_dir: str | Path) -> list[str]:
-    root = Path(comfyui_dir) / "models"
+    root = models_dir(comfyui_dir)
     if not root.is_dir():
         return []
     return sorted(
@@ -78,7 +79,7 @@ def parse_comfyhelp_rename(
     notes: list[str] = []
     official = {name.lower() for name in catalog.all_dir_names()}
     if not official:
-        return ParsedPath(False, error="还没有从 folder_paths.py 读到官方目录，请先设置 ComfyUI 目录并重启")
+        return ParsedPath(False, error="还没有从 folder_paths.py 读到官方目录，请先设置 models 目录并重启")
 
     if parts[0].lower() in official or catalog.canonical_of(parts[0]):
         return ParsedPath(

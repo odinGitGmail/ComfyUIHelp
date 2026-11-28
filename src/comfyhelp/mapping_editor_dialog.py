@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from .config import AppSettings
 from .local_store import LibraryRecord, norm_dir
 from .mapping import MapEntry, load_mapping, model_file_path, save_mapping
+from .table_sort import SortKeyItem, enable_header_sort
 
 
 class MappingEditorDialog(QDialog):
@@ -48,6 +49,7 @@ class MappingEditorDialog(QDialog):
         self.table.setColumnWidth(0, 36)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        enable_header_sort(self.table)
 
         for entry in load_mapping():
             self._append_row(entry)
@@ -76,7 +78,7 @@ class MappingEditorDialog(QDialog):
         row = self.table.rowCount()
         self.table.insertRow(row)
 
-        check = QTableWidgetItem()
+        check = SortKeyItem()
         check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
         check.setCheckState(Qt.CheckState.Unchecked)
         check.setData(Qt.ItemDataRole.UserRole, entry.disk_path or entry.renamed)

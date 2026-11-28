@@ -69,7 +69,7 @@ ComfyUI 自己的下载仍进内部 `models`。菜单「文件 → 内部模型�
 
 ## extra_model_paths.yaml
 
-程序只改 ComfyUI 目录下这个文件里、`comfyuihelp begin` / `comfyuihelp end` 标记之间的内容，其余配置保持不动。路径分隔符按系统书写。添加、移除外部库，建立目录，以及外部入库成功后都会重写这一段。内容有变化时，右侧日志会提示重启 ComfyUI。
+设置里填的是 models 目录。程序只改由此推出的 ComfyUI 根目录下这个文件里、`comfyuihelp begin` / `comfyuihelp end` 标记之间的内容，其余配置保持不动。路径分隔符按系统书写。添加、移除外部库，建立目录，以及外部入库成功后都会重写这一段。内容有变化时，右侧日志会提示重启 ComfyUI。
 
 comfyHelp 的同一个键可以有多行，分别指向各架构下的该类型，以及 `shared` 下的该类型。自建目录只在它作为 `shared` 的第二段并且目录已经存在时单独挂一条。不挂 `SDXL\pony\checkpoints` 这种不标准路径，也不挂外部库里的旧目录 `unet`、`clip`、`t2i_adapter`。
 
