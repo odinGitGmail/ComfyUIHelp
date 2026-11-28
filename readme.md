@@ -13,11 +13,9 @@
 
 ## 版本
 
-当前版本 **0.4.0**（2026-11-28）。
+当前版本 **0.4.0**（2026-11-28）。更新说明见 [changelog.md](changelog.md)。
 
-版本号写在 `src/comfyhelp/__init__.py` 的 `__version__`。关于对话框、发布包文件名和本页顶部徽章都用这个号。更新说明见 [changelog.md](changelog.md)。
-
-> 本仓库以 **Gitee 为主仓库**，会同步镜像到 GitHub（镜像地址确定后补充链接）。
+> 本仓库以 **Gitee 为主仓库**，会同步镜像到 [GitHub](https://github.com/odinGitGmail/ComfyUIHelp)。
 
 ## 能做什么
 
