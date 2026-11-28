@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://gitee.com/odinsam/comfy-uihelp"><img src="https://img.shields.io/badge/Gitee-comfy--uihelp-C71D23?style=for-the-badge&logo=gitee&logoColor=white" alt="Gitee"/></a>
-  <a href="https://gitee.com/odinsam/comfy-uihelp/releases"><img src="https://img.shields.io/badge/Release-v0.4.0-1488CC?style=for-the-badge" alt="Release"/></a>
+  <a href="https://gitee.com/odinsam/comfy-uihelp/releases"><img src="https://img.shields.io/badge/Release-v1.0-1488CC?style=for-the-badge" alt="Release"/></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python"/>
   <img src="https://img.shields.io/badge/PySide6-2CDE71?style=for-the-badge&logo=qt&logoColor=white" alt="PySide6"/>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"/>
@@ -13,7 +13,7 @@
 
 ## 版本
 
-当前版本 **0.4.0**（2026-11-28）。更新说明见 [changelog.md](changelog.md)。
+当前版本 **1.0**（2026-11-29）。更新说明见 [changelog.md](changelog.md)。
 
 > 本仓库以 **Gitee 为主仓库**，会同步镜像到 [GitHub](https://github.com/odinGitGmail/ComfyUIHelp)。
 
@@ -34,7 +34,7 @@
 
 到仓库 **[发行版 / Releases](https://gitee.com/odinsam/comfy-uihelp/releases)** 下载 Windows 包：
 
-- 当前附件：`ComfyUIHelp-0.4.0-win.zip`
+- 当前附件：`ComfyUIHelp-1.0-win.zip`
 - 发行说明示例见：[`docs/gitee-release-v0.1.5.md`](docs/gitee-release-v0.1.5.md)
 
 使用步骤：
@@ -133,7 +133,7 @@ ComfyUIHelp/
 
 ## 更新日志
 
-当前 **0.4.0**。完整记录见 [changelog.md](changelog.md)。
+当前 **1.0**。完整记录见 [changelog.md](changelog.md)。
 
 ## License
 

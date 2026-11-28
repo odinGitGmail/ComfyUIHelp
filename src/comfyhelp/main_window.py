@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from .comfyui_update import CheckWorker, UpdateCheck, UpdateWorker, install_still_running
 from .config import load_settings, save_settings, settings_file_exists
+from . import __version__
 from .cut_conflict_dialog import ConflictRow, CutConflictDialog
 from .extension_dialog import ExtensionDialog
 from .file_ops import cut_to_destination, move_existing_file, open_in_file_manager
@@ -442,7 +443,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "关于",
-            "ComfyUIHelp 0.4.0\nComfyUI 模型改名映射、缺少模型检查与工作流分享工具",
+            f"ComfyUIHelp {__version__}\nComfyUI 模型改名映射、缺少模型检查与工作流分享工具",
         )
 
     def open_settings(self) -> None:
