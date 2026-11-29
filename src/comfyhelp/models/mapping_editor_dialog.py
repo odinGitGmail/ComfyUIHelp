@@ -18,10 +18,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .config import AppSettings
+from ..common.config import AppSettings
+from ..common.i18n import t
 from .local_store import LibraryRecord, norm_dir
 from .mapping import MapEntry, load_mapping, model_file_path, save_mapping
-from .table_sort import SortKeyItem, enable_header_sort
+from ..common.table_sort import SortKeyItem, enable_header_sort
 
 
 class MappingEditorDialog(QDialog):
@@ -32,7 +33,7 @@ class MappingEditorDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("修改映射")
+        self.setWindowTitle(t("修改映射"))
         self.resize(980, 520)
         self._settings = settings
         self._libraries = list(libraries or [])
@@ -44,7 +45,7 @@ class MappingEditorDialog(QDialog):
         tip.setWordWrap(True)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["", "位置", "类型", "原名", "修改名"])
+        self.table.setHorizontalHeaderLabels(["", t("位置"), t("类型"), t("原名"), t("修改名")])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setColumnWidth(0, 36)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -55,7 +56,7 @@ class MappingEditorDialog(QDialog):
             self._append_row(entry)
 
         buttons = QHBoxLayout()
-        btn_del = QPushButton("删除选中")
+        btn_del = QPushButton(t("删除选中"))
         btn_del.clicked.connect(self._delete_checked)
         buttons.addWidget(btn_del)
         buttons.addStretch(1)
@@ -63,8 +64,8 @@ class MappingEditorDialog(QDialog):
         box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Close
         )
-        box.button(QDialogButtonBox.StandardButton.Save).setText("保存")
-        box.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
+        box.button(QDialogButtonBox.StandardButton.Save).setText(t("保存"))
+        box.button(QDialogButtonBox.StandardButton.Close).setText(t("关闭"))
         box.accepted.connect(self._save)
         box.rejected.connect(self.reject)
         buttons.addWidget(box)

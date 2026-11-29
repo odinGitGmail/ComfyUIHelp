@@ -7,7 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from .mapping import MapEntry, reverse_lookup
+from ..models.mapping import MapEntry, reverse_lookup
 
 
 def load_workflow(path: str | Path) -> Any:

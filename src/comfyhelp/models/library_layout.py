@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .folder_catalog import FolderCatalog, read_comfyui_version, read_folder_catalog
 from .local_store import LibraryRecord, LocalState, norm_dir, save_local
-from .paths import comfyui_root
+from ..common.paths import comfyui_root
 
 _YAML_BEGIN = "# --- comfyuihelp begin ---"
 _YAML_END = "# --- comfyuihelp end ---"

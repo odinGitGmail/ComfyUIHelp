@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .paths import models_dir, name_map_path
+from ..common.paths import models_dir, name_map_path
 
 
 @dataclass

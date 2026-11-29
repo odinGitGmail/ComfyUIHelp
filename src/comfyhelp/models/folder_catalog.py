@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .paths import comfyui_root
+from ..common.paths import comfyui_root
 
 _EXCLUDED_KEYS = {"configs", "custom_nodes", "datasets"}
 _VERSION_RE = re.compile(r"""__version__\s*=\s*["']([^"']+)["']""")

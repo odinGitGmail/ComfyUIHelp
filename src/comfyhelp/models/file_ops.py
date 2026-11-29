@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .mapping import MapEntry
-from .paths import models_dir
+from ..common.paths import models_dir
 
 
 @dataclass

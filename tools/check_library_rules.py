@@ -9,10 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from comfyhelp.folder_catalog import read_folder_catalog
-from comfyhelp.install_paths import parse_comfyhelp_rename, parse_standard_rename
-from comfyhelp.library_layout import _render_block, _splice
-from comfyhelp.local_store import LibraryRecord, LocalState
+from comfyhelp.models.folder_catalog import read_folder_catalog
+from comfyhelp.models.install_paths import parse_comfyhelp_rename, parse_leading_type
+from comfyhelp.models.library_layout import _render_block, _splice
+from comfyhelp.models.local_store import LibraryRecord, LocalState
 
 COMFY = Path(r"D:\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI")
 
@@ -58,7 +58,7 @@ def main() -> None:
         found = parse_comfyhelp_rename("shared/facerestore_models/a.pth", catalog, face_root)
         assert found.ok, found.error
 
-        standard = parse_standard_rename("unet", "pony/xxx.safetensors", catalog)
+        standard = parse_leading_type("unet/pony/xxx.safetensors", catalog)
         assert standard.model_type == "diffusion_models"
         assert standard.full_relative == "diffusion_models/pony/xxx.safetensors"
         assert standard.mapped_name == "pony/xxx.safetensors"

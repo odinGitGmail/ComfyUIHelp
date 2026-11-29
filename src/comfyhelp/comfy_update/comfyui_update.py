@@ -13,8 +13,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from .extension_manager import git_available
-from .folder_catalog import read_comfyui_version
+from ..extensions.extension_manager import git_available
+from ..models.folder_catalog import read_comfyui_version
 
 _STABLE_TAG = re.compile(r"^refs/tags/v(\d+)\.(\d+)\.(\d+)(\^\{\})?$")
 _GITHUB = "https://github.com/comfyanonymous/ComfyUI.git"

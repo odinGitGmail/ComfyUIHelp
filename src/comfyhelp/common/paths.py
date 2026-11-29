@@ -14,8 +14,12 @@ def tool_root() -> Path:
     """
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    # src/comfyhelp/paths.py -> parents[2] == 工具根
-    return Path(__file__).resolve().parents[2]
+    # 配置在 src 的上一级。
+    here = Path(__file__).resolve()
+    for folder in here.parents:
+        if folder.name == "src":
+            return folder.parent
+    return here.parents[3]
 
 
 def settings_path() -> Path:
@@ -33,8 +37,13 @@ def name_map_path() -> Path:
 
 
 def extensions_path() -> Path:
-    """已安装扩展的本地记录。版本新旧不写在这里，每次打开再问远端。"""
+    """已安装扩展的本地记录，含上次查到的远端提交。"""
     return tool_root() / "extensions.json"
+
+
+def packages_path() -> Path:
+    """已安装 pip 包的本地记录，含上次查到的 PyPI 版本。"""
+    return tool_root() / "packages.json"
 
 
 def resolve_install(configured: str | Path) -> tuple[Path, Path]:

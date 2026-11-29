@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .download_search import DownloadHit, search_all_public_direct_links
+from ..common.i18n import t
 
 
 class _SearchWorker(QThread):
@@ -43,7 +44,7 @@ class _SearchWorker(QThread):
 class ModelSearchDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("模型搜索下载")
+        self.setWindowTitle(t("模型搜索下载"))
         self.resize(720, 480)
         self._worker: _SearchWorker | None = None
 

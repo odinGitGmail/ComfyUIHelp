@@ -7,6 +7,7 @@ import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .i18n import normalize_language
 from .paths import comfyui_root, legacy_settings_path, models_dir, settings_path
 
 
@@ -17,9 +18,11 @@ class AppSettings:
     share_dir: str = ""
     external_models_dir: str = ""
     comfyui_root: str = ""
+    output_dir: str = ""
+    language: str = "zh-CN"
 
     def is_complete(self) -> bool:
-        return bool(self.download_dir and self.comfyui_dir and self.share_dir)
+        return bool(self.download_dir and self.comfyui_dir)
 
 
 def migrate_legacy_settings_if_needed() -> None:
@@ -54,6 +57,8 @@ def load_settings() -> AppSettings:
         share_dir=str(data.get("share_dir", "") or ""),
         external_models_dir=str(data.get("external_models_dir", "") or ""),
         comfyui_root=str(data.get("comfyui_root", "") or ""),
+        output_dir=str(data.get("output_dir", "") or ""),
+        language=normalize_language(str(data.get("language", "") or "")),
     )
     derived = _derived_root(settings.comfyui_dir)
     if settings.comfyui_dir.strip() and settings.comfyui_root != derived:

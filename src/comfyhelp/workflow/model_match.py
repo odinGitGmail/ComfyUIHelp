@@ -6,9 +6,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .folder_catalog import FolderCatalog
+from ..models.folder_catalog import FolderCatalog
 from .model_refs import MODEL_EXTS, ModelRef
-from .paths import models_dir
+from ..common.paths import models_dir
 
 _SPLIT_RE = re.compile(r"[-._]+")
 

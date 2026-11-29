@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .table_sort import SORT_ROLE, SortKeyItem, enable_header_sort
+from ..common.table_sort import SORT_ROLE, SortKeyItem, enable_header_sort
 
 
 @dataclass

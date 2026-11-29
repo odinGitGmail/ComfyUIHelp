@@ -18,7 +18,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from .paths import comfyui_root, extensions_path
+from ..common.paths import comfyui_root, extensions_path
 
 _DISABLED = ".disabled"
 _PERCENT = re.compile(r"(\d+)%")
@@ -43,6 +43,8 @@ class ExtensionInfo:
     updated: str
     is_git: bool
     behind: bool | None = None
+    stars: int | None = None
+    server_commit: str = ""
 
 
 @dataclass
@@ -116,7 +118,11 @@ def load_extension_cache(root: Path) -> dict[str, ExtensionInfo]:
             commit_full=str(item.get("commit_full") or ""),
             updated=str(item.get("updated") or ""),
             is_git=bool(item.get("is_git", False)),
+            stars=_as_int(item.get("stars")) if item.get("stars") is not None else None,
+            server_commit=str(item.get("server_commit") or ""),
         )
+        if info.server_commit and info.commit_full:
+            info.behind = info.server_commit.lower() != info.commit_full.lower()
         found[folder] = info
     return found
 
@@ -143,6 +149,8 @@ def save_extension_cache(root: Path, items: list[ExtensionInfo]) -> None:
                 "commit_full": item.commit_full,
                 "updated": item.updated,
                 "is_git": item.is_git,
+                "stars": item.stars,
+                "server_commit": item.server_commit,
             }
             for item in items
         ],
@@ -313,17 +321,38 @@ def update_repo(path: Path) -> str:
     return text or "已更新"
 
 
+def extension_cache_ready(root: Path) -> bool:
+    """配置文件存在，且记录的是当前这个 custom_nodes。"""
+    path = extensions_path()
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    return Path(str(data.get("nodes_dir") or "")) == Path(root)
+
+
+def remote_commit(path: Path) -> str | None:
+    """当前分支在远端的提交。网络失败返回 None。"""
+    try:
+        branch = _current_branch(path)
+        if branch:
+            return _remote_branch_sha(path, branch) or None
+        _branch, sha = _remote_head(path)
+    except (OSError, RuntimeError):
+        return None
+    return sha or None
+
+
 def is_behind(path: Path, local_full: str) -> bool | None:
     """当前分支的远端提交和本地不同，才算可更新。网络失败返回 None。"""
     if not local_full:
         return None
-    try:
-        branch = _current_branch(path)
-        if branch:
-            sha = _remote_branch_sha(path, branch)
-        else:
-            _branch, sha = _remote_head(path)
-    except (OSError, RuntimeError):
+    sha = remote_commit(path)
+    if not sha:
         return None
     return sha.lower() != local_full.lower()
 
@@ -364,6 +393,70 @@ def normalize_github_url(text: str) -> str:
         return ""
     owner, repo = match.group(1), match.group(2)
     return f"https://github.com/{owner}/{repo}.git"
+
+
+def github_repo_stars(remote: str) -> int | None:
+    """读取 GitHub 仓库的 Star 数。不是 GitHub 地址时返回 None。"""
+    normalized = normalize_github_url(remote)
+    if not normalized:
+        return None
+    full = normalized[:-4] if normalized.endswith(".git") else normalized
+    name = full.removeprefix("https://github.com/").strip("/")
+    if not name or "/" not in name:
+        return None
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{name}",
+        headers={
+            "User-Agent": "ComfyUIHelp",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 429):
+            raise RuntimeError("GitHub 次数过多，Star 请稍后再试") from exc
+        return None
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return _as_int(data.get("stargazers_count"))
+
+
+def github_releases(full_name: str) -> list[tuple[str, str]]:
+    """仓库的 release。(标签, 日期)，新的在前。没有 release 时为空。"""
+    name = full_name.strip().strip("/")
+    if name.count("/") != 1:
+        return []
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{name}/releases?per_page=30",
+        headers={
+            "User-Agent": "ComfyUIHelp",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 429):
+            raise RuntimeError("GitHub 次数过多，版本请稍后再试") from exc
+        return []
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    found: list[tuple[str, str]] = []
+    for item in data:
+        if not isinstance(item, dict) or item.get("draft"):
+            continue
+        tag = str(item.get("tag_name") or "").strip()
+        if not tag:
+            continue
+        found.append((tag, str(item.get("published_at") or "")[:10]))
+    return found
 
 
 def search_github(query: str, limit: int = 20) -> list[GithubRepo]:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .folder_catalog import FolderCatalog
-from .paths import models_dir
+from ..common.paths import models_dir
 
 _CONFIG_NAMES = {"configs", "config"}
 
@@ -41,26 +41,27 @@ def internal_folder_names(comfyui_dir: str | Path) -> list[str]:
     )
 
 
-def parse_internal_rename(renamed: str) -> ParsedPath:
+def parse_leading_type(renamed: str, catalog: FolderCatalog) -> ParsedPath:
+    """第一段是官方类型名（含旧名），后面是该类型目录里的相对路径。"""
     parts, err = split_relative(renamed)
     if parts is None:
         return ParsedPath(False, error=err)
-    full = "/".join(parts)
-    return ParsedPath(True, mapped_name=full, full_relative=full)
-
-
-def parse_standard_rename(model_type: str, renamed: str, catalog: FolderCatalog) -> ParsedPath:
-    """官方结构：类型来自下拉框，修改名是类型目录内的相对路径。"""
-    canon = catalog.canonical_of(model_type) or model_type
-    parsed = parse_internal_rename(renamed)
-    if not parsed.ok:
-        return parsed
-    full = "/".join([canon, parsed.full_relative])
+    if len(parts) < 2:
+        return ParsedPath(False, error="修改名要以官方类型名开头，例如 checkpoints/pony/xxx.safetensors")
+    canon = catalog.canonical_of(parts[0])
+    if canon is None:
+        return ParsedPath(False, error=f"第一段不是官方类型名：{parts[0]}")
+    notes: list[str] = []
+    if parts[0] != canon:
+        notes.append(f"类型名 {parts[0]} 已改写为 {canon}，文件将放入 {canon}/")
+        parts[0] = canon
+    mapped = "/".join(parts[1:])
     return ParsedPath(
         True,
         model_type=canon,
-        mapped_name=parsed.mapped_name,
-        full_relative=full,
+        mapped_name=mapped,
+        full_relative="/".join(parts),
+        notes=notes,
     )
 
 

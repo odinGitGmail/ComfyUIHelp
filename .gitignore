@@ -142,7 +142,9 @@ settings.json
 name_map.json
 local.json
 extensions.json
+packages.json
 bin/
+logs/*.log
 
 # 打包中间产物与发布 zip（zip 仅上传 Gitee Release，不进仓库）
 build/

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
-from .table_sort import SortKeyItem, enable_header_sort
+from ..common.table_sort import SortKeyItem, enable_header_sort
 
 
 @dataclass

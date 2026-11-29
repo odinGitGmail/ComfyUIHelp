@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .paths import tool_root
+from ..common.paths import tool_root
 
 
 def local_json_path() -> Path:

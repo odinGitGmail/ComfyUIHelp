@@ -14,6 +14,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
+from comfyhelp.common.crash_log import install as install_crash_log
 from comfyhelp.main_window import MainWindow
 
 
@@ -34,6 +35,7 @@ class App(QApplication):
 
 
 def main() -> int:
+    install_crash_log()
     app = App(sys.argv)
     app.setApplicationName("ComfyUIHelp")
     window = MainWindow()
