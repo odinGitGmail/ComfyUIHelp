@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -24,7 +25,15 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from .comfy_update.comfyui_update import CheckWorker, UpdateCheck, UpdateWorker, install_still_running
+from .comfy_update.comfyui_update import (
+    CheckWorker,
+    UpdateCheck,
+    UpdateWorker,
+    install_still_running,
+    stop_comfy_processes,
+)
+from .extensions.extension_manager import stop_git
+from .packages.pip_packages import stop_package_work
 from .common.config import load_settings, save_settings, settings_file_exists
 from .common.i18n import set_language, t
 from .common.paths import models_dir, tool_root, workflows_dir
@@ -264,10 +273,19 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._closing = True
-        for worker in (self._comfy_check, self._comfy_update):
-            if worker is not None and worker.isRunning():
-                worker.wait(1500)
-        super().closeEvent(event)
+        for worker in (self._comfy_check, self._comfy_update, self._cut_worker):
+            if worker is None:
+                continue
+            worker.requestInterruption()
+            try:
+                worker.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+        stop_git()
+        stop_package_work()
+        stop_comfy_processes()
+        event.accept()
+        os._exit(0)
 
     def _comfy_check_done(self, result: object) -> None:
         if self._closing or not isinstance(result, UpdateCheck):

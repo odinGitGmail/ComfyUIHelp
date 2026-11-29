@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +19,42 @@ from ..models.folder_catalog import read_comfyui_version
 
 _STABLE_TAG = re.compile(r"^refs/tags/v(\d+)\.(\d+)\.(\d+)(\^\{\})?$")
 _GITHUB = "https://github.com/comfyanonymous/ComfyUI.git"
+_proc_lock = threading.Lock()
+_procs: list[subprocess.Popen] = []
+
+
+def stop_comfy_processes() -> None:
+    """停掉检查或更新 ComfyUI 时拉起的子进程。"""
+    with _proc_lock:
+        procs = list(_procs)
+    for proc in procs:
+        _kill_proc(proc)
+
+
+def _track_proc(proc: subprocess.Popen) -> None:
+    with _proc_lock:
+        _procs.append(proc)
+
+
+def _untrack_proc(proc: subprocess.Popen) -> None:
+    with _proc_lock:
+        _procs[:] = [item for item in _procs if item is not proc]
+
+
+def _kill_proc(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    if sys.platform.startswith("win"):
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return
+    try:
+        proc.kill()
+    except OSError:
+        return
 
 
 @dataclass
@@ -381,15 +418,26 @@ def _unix_processes() -> tuple[list[str], list[str]]:
 def _run(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             args,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
             creationflags=flags,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
         return 1, "", str(exc)
-    return proc.returncode, proc.stdout, proc.stderr
+    _track_proc(proc)
+    try:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_proc(proc)
+            out, err = proc.communicate()
+            return 1, out or "", err or "超时"
+        return proc.returncode if proc.returncode is not None else 1, out or "", err or ""
+    finally:
+        _untrack_proc(proc)

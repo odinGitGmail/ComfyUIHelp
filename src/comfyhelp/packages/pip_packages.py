@@ -2,20 +2,102 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
+import threading
 from pathlib import Path
+from urllib.parse import quote
 
 from ..comfy_update.comfyui_update import _find_uv, _torch_constraint, _venv_python
 from ..common.paths import comfyui_root, packages_path
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 PINNED = frozenset({"torch", "torchvision", "torchaudio"})
+
+# 窗口关掉时递增，并立刻关掉还堵在网络或子进程里的那一次调用。
+_work_lock = threading.Lock()
+_work_generation = 0
+_work_procs: list[subprocess.Popen] = []
+_work_conns: list[http.client.HTTPConnection] = []
+
+
+class PackageStopped(Exception):
+    """包管理窗口已关闭，当前这次查询或安装被中断。"""
+
+
+def current_work_generation() -> int:
+    with _work_lock:
+        return _work_generation
+
+
+def stop_package_work() -> None:
+    """停掉包管理正在进行的 PyPI 查询和 pip 子进程。"""
+    global _work_generation
+    with _work_lock:
+        _work_generation += 1
+        procs = list(_work_procs)
+        conns = list(_work_conns)
+    for conn in conns:
+        _close_conn(conn)
+    for proc in procs:
+        _kill_proc(proc)
+
+
+def _work_stopped(generation: int | None) -> bool:
+    return generation is not None and generation != current_work_generation()
+
+
+def _track_proc(proc: subprocess.Popen) -> None:
+    with _work_lock:
+        _work_procs.append(proc)
+
+
+def _untrack_proc(proc: subprocess.Popen) -> None:
+    with _work_lock:
+        _work_procs[:] = [item for item in _work_procs if item is not proc]
+
+
+def _track_conn(conn: http.client.HTTPConnection) -> None:
+    with _work_lock:
+        _work_conns.append(conn)
+
+
+def _untrack_conn(conn: http.client.HTTPConnection) -> None:
+    with _work_lock:
+        _work_conns[:] = [item for item in _work_conns if item is not conn]
+
+
+def _close_conn(conn: http.client.HTTPConnection) -> None:
+    try:
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
+            sock.close()
+    except OSError:
+        pass
+    try:
+        conn.close()
+    except OSError:
+        pass
+
+
+def _kill_proc(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    if sys.platform.startswith("win"):
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return
+    try:
+        proc.kill()
+    except OSError:
+        return
 
 
 def package_key(name: str) -> str:
@@ -138,8 +220,12 @@ def _check_name(name: str) -> str:
     return cleaned
 
 
-def list_installed(python: Path) -> list[tuple[str, str]]:
-    code, out, err = _run([str(python), "-m", "pip", "list", "--format=json", "--disable-pip-version-check"], timeout=120)
+def list_installed(python: Path, generation: int | None = None) -> list[tuple[str, str]]:
+    code, out, err = _run(
+        [str(python), "-m", "pip", "list", "--format=json", "--disable-pip-version-check"],
+        timeout=120,
+        generation=generation,
+    )
     if code != 0:
         raise RuntimeError(err.strip() or "读不到已安装的包")
     try:
@@ -159,23 +245,21 @@ def list_installed(python: Path) -> list[tuple[str, str]]:
     return found
 
 
-def pypi_info(name: str) -> tuple[str, str, str, list[tuple[str, str]]]:
+def pypi_info(name: str, generation: int | None = None) -> tuple[str, str, str, list[tuple[str, str]]]:
     """返回 (正规包名, 简介, 最新版本, [(版本, 日期)])。找不到包时包名为空。"""
     cleaned = name.strip()
     if not _NAME.fullmatch(cleaned):
         return "", "", "", []
-    req = urllib.request.Request(
-        f"https://pypi.org/pypi/{cleaned}/json",
-        headers={"User-Agent": "ComfyUIHelp", "Accept": "application/json"},
-    )
+    if _work_stopped(generation):
+        raise PackageStopped()
+    status, raw = _read_pypi(f"/pypi/{quote(cleaned)}/json", generation)
+    if status == 404:
+        return "", "", "", []
+    if status != 200:
+        raise RuntimeError(f"PyPI 查询失败：{status}")
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return "", "", "", []
-        raise RuntimeError(f"PyPI 查询失败：{exc.code}") from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
         raise RuntimeError(f"PyPI 查询失败：{exc}") from exc
     if not isinstance(data, dict):
         return "", "", "", []
@@ -191,7 +275,13 @@ def latest_version(name: str) -> str:
     return latest
 
 
-def install_package(comfyui_dir: str, name: str, version: str = "", on_progress=None) -> None:
+def install_package(
+    comfyui_dir: str,
+    name: str,
+    version: str = "",
+    on_progress=None,
+    generation: int | None = None,
+) -> None:
     spec_name = _check_name(name)
     spec = spec_name
     if version:
@@ -199,15 +289,22 @@ def install_package(comfyui_dir: str, name: str, version: str = "", on_progress=
         if not picked or picked.startswith("-") or any(char.isspace() for char in picked):
             raise RuntimeError(f"版本号不正确：{version}")
         spec = f"{spec_name}=={picked}"
-    _pip(comfyui_dir, ["install", spec], on_progress=on_progress)
+    _pip(comfyui_dir, ["install", spec], on_progress=on_progress, generation=generation)
 
 
-def uninstall_package(comfyui_dir: str, name: str, on_progress=None) -> None:
+def uninstall_package(comfyui_dir: str, name: str, on_progress=None, generation: int | None = None) -> None:
     spec_name = _check_name(name)
-    _pip(comfyui_dir, ["uninstall", spec_name], uninstall=True, on_progress=on_progress)
+    _pip(comfyui_dir, ["uninstall", spec_name], uninstall=True, on_progress=on_progress, generation=generation)
 
 
-def _pip(comfyui_dir: str, args: list[str], *, uninstall: bool = False, on_progress=None) -> None:
+def _pip(
+    comfyui_dir: str,
+    args: list[str],
+    *,
+    uninstall: bool = False,
+    on_progress=None,
+    generation: int | None = None,
+) -> None:
     root = comfyui_root(comfyui_dir)
     python = _venv_python(root)
     if python is None:
@@ -233,7 +330,7 @@ def _pip(comfyui_dir: str, args: list[str], *, uninstall: bool = False, on_progr
         if constraint_path and not uninstall:
             command.extend(["-c", constraint_path])
     try:
-        code, _out, err = _run(command, timeout=600, on_progress=on_progress)
+        code, _out, err = _run(command, timeout=600, on_progress=on_progress, generation=generation)
     finally:
         if constraint_path:
             try:
@@ -272,7 +369,37 @@ def _release_rows(data: dict) -> list[tuple[str, str]]:
 _PERCENT = re.compile(r"(\d{1,3})%")
 
 
-def _run(command: list[str], timeout: int, on_progress=None) -> tuple[int, str, str]:
+def _read_pypi(path: str, generation: int | None) -> tuple[int, bytes]:
+    conn = http.client.HTTPSConnection("pypi.org", timeout=20)
+    _track_conn(conn)
+    try:
+        if _work_stopped(generation):
+            raise PackageStopped()
+        conn.request(
+            "GET",
+            path,
+            headers={"User-Agent": "ComfyUIHelp", "Accept": "application/json"},
+        )
+        resp = conn.getresponse()
+        body = resp.read()
+        return resp.status, body
+    except PackageStopped:
+        raise
+    except Exception as exc:
+        if _work_stopped(generation):
+            raise PackageStopped() from exc
+        raise RuntimeError(f"PyPI 查询失败：{exc}") from exc
+    finally:
+        _untrack_conn(conn)
+        _close_conn(conn)
+
+
+def _run(
+    command: list[str],
+    timeout: int,
+    on_progress=None,
+    generation: int | None = None,
+) -> tuple[int, str, str]:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
     try:
         proc = subprocess.Popen(
@@ -285,10 +412,14 @@ def _run(command: list[str], timeout: int, on_progress=None) -> tuple[int, str, 
         )
     except OSError as exc:
         raise RuntimeError(str(exc)) from exc
+    _track_proc(proc)
     parts: list[str] = []
     try:
         assert proc.stdout is not None
         while True:
+            if _work_stopped(generation):
+                _kill_proc(proc)
+                raise PackageStopped()
             chunk = proc.stdout.read(256)
             if not chunk:
                 break
@@ -297,9 +428,19 @@ def _run(command: list[str], timeout: int, on_progress=None) -> tuple[int, str, 
             found = _PERCENT.findall(text)
             if found and on_progress is not None:
                 on_progress(min(100, int(found[-1])))
+        if _work_stopped(generation):
+            raise PackageStopped()
         code = proc.wait(timeout=timeout)
+    except PackageStopped:
+        raise
     except subprocess.TimeoutExpired as exc:
-        proc.kill()
+        _kill_proc(proc)
         raise RuntimeError("命令超时") from exc
+    except Exception as exc:
+        if _work_stopped(generation):
+            raise PackageStopped() from exc
+        raise
+    finally:
+        _untrack_proc(proc)
     output = "".join(parts)
     return code, output, output

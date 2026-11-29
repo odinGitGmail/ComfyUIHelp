@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
 from ..common.i18n import t
 from ..common.paths import comfyui_root
 from .pip_packages import (
+    PackageStopped,
+    current_work_generation,
     install_package,
     is_pinned,
     list_installed,
@@ -33,39 +35,24 @@ from .pip_packages import (
     parse_requirement,
     pypi_info,
     remember_package,
+    stop_package_work,
     sync_package_versions,
     uninstall_package,
     venv_python,
 )
 from ..common.table_sort import SORT_ROLE, SortKeyItem, enable_header_sort, resort_table
 
-# 窗口关掉后，已经发出的那一次网络请求会结束，但不再往下查，也不再改界面。
-_lingering: list[QThread] = []
+_YELLOW = QColor("#e6c200")
 
 
-def _release_worker(worker: QThread | None) -> None:
+def _detach_worker(worker: QThread | None) -> None:
     if worker is None:
         return
     worker.requestInterruption()
-    for name in ("one", "stopped", "finished_ok", "finished_err", "progress", "step"):
-        signal = getattr(worker, name, None)
-        if signal is None:
-            continue
-        try:
-            signal.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-    if not worker.isRunning():
-        return
-    _lingering.append(worker)
-
-    def _done() -> None:
-        if worker in _lingering:
-            _lingering.remove(worker)
-
-    worker.finished.connect(_done)
-
-_YELLOW = QColor("#e6c200")
+    try:
+        worker.disconnect()
+    except (RuntimeError, TypeError):
+        pass
 
 
 class _ListWorker(QThread):
@@ -77,8 +64,13 @@ class _ListWorker(QThread):
         self._python = python
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+        generation = current_work_generation()
         try:
-            self.finished_ok.emit(list_installed(self._python))
+            self.finished_ok.emit(list_installed(self._python, generation))
+        except PackageStopped:
+            return
         except RuntimeError as exc:
             self.finished_err.emit(str(exc))
 
@@ -92,6 +84,9 @@ class _LatestWorker(QThread):
         self._rows = rows
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+        generation = current_work_generation()
         for name, installed in self._rows:
             if self.isInterruptionRequested():
                 return
@@ -99,10 +94,12 @@ class _LatestWorker(QThread):
             latest_day = ""
             installed_day = ""
             try:
-                _project, _summary, latest, releases = pypi_info(name)
+                _project, _summary, latest, releases = pypi_info(name, generation)
                 days = {version: day for version, day in releases}
                 latest_day = days.get(latest, "")
                 installed_day = days.get(installed, "")
+            except PackageStopped:
+                return
             except RuntimeError:
                 latest = ""
             self.one.emit(name, latest, latest_day, installed_day)
@@ -119,8 +116,13 @@ class _SearchWorker(QThread):
         self._selected = selected
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+        generation = current_work_generation()
         try:
-            project, summary, latest, rows = pypi_info(self._name)
+            project, summary, latest, rows = pypi_info(self._name, generation)
+        except PackageStopped:
+            return
         except RuntimeError as exc:
             self.finished_err.emit(str(exc))
             return
@@ -137,15 +139,20 @@ class _BatchUpdateWorker(QThread):
         self._names = names
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+        generation = current_work_generation()
         lines: list[str] = []
         total = len(self._names)
         for index, name in enumerate(self._names, start=1):
             if self.isInterruptionRequested():
-                break
+                return
             self.step.emit(index, total, name)
             try:
-                install_package(self._dir, name)
+                install_package(self._dir, name, generation=generation)
                 lines.append(f"{name} 已更新")
+            except PackageStopped:
+                return
             except Exception as exc:
                 lines.append(f"{name}：{exc}")
         self.finished_ok.emit(lines)
@@ -164,12 +171,17 @@ class _ActionWorker(QThread):
         self._version = version
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+        generation = current_work_generation()
         report = self.progress.emit
         try:
             if self._action == "uninstall":
-                uninstall_package(self._dir, self._name, on_progress=report)
+                uninstall_package(self._dir, self._name, on_progress=report, generation=generation)
             else:
-                install_package(self._dir, self._name, self._version, on_progress=report)
+                install_package(self._dir, self._name, self._version, on_progress=report, generation=generation)
+        except PackageStopped:
+            return
         except Exception as exc:
             self.finished_err.emit(str(exc) or exc.__class__.__name__)
             return
@@ -656,6 +668,11 @@ class PipDialog(QDialog):
         return item
 
     def closeEvent(self, event) -> None:
-        for worker in (self._list_worker, self._latest_worker, self._search_worker, self._action, self._batch):
-            _release_worker(worker)
+        workers = (self._list_worker, self._latest_worker, self._search_worker, self._action, self._batch)
+        for worker in workers:
+            _detach_worker(worker)
+        stop_package_work()
+        for worker in workers:
+            if worker is not None and worker.isRunning():
+                worker.wait(2000)
         super().closeEvent(event)
