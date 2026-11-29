@@ -154,4 +154,5 @@ publish/mac/
 publish/linux/
 
 # 本地分享输出（若放在仓库内）
+share/
 ShareWorkflow/
