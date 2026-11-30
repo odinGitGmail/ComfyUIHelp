@@ -2,7 +2,7 @@
   <h1>ComfyUIHelp</h1>
   <p>
     <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
-    <a href="changelog.md"><img alt="Version" src="https://img.shields.io/badge/version-1.5-blue.svg"></a>
+    <a href="changelog.md"><img alt="Version" src="https://img.shields.io/badge/version-2.0-blue.svg"></a>
     <a href="https://github.com/comfyanonymous/ComfyUI"><img alt="ComfyUI" src="https://img.shields.io/badge/ComfyUI-Desktop-00b894.svg"></a>
     <a href="https://www.python.org/"><img alt="Python" src="https://img.shields.io/badge/Python-%3E%3D3.10-3776AB.svg"></a>
     <a href="https://gitee.com/odinsam/comfy-uihelp"><img alt="Gitee" src="https://img.shields.io/badge/Gitee-comfy--uihelp-C71D23.svg"></a>
@@ -17,7 +17,7 @@
     It also manages <code>custom_nodes</code>, the install’s pip packages, and Comfy Desktop stable releases.
   </p>
   <p>
-    <b>Version:</b> 1.5 ·
+    <b>Version:</b> 2.0 ·
     <b>OS:</b> Windows x64 ·
     <b>Primary repo:</b> <a href="https://gitee.com/odinsam/comfy-uihelp">Gitee</a>
   </p>
@@ -43,7 +43,7 @@ Path rules: [external model libraries](docs/external-models.md). History: [chang
 
 ## Install
 
-Download `ComfyUIHelp-1.5-win.zip` from [Releases](https://gitee.com/odinsam/comfy-uihelp/releases).
+Download `ComfyUIHelp-2.0-win.zip` from [Releases](https://gitee.com/odinsam/comfy-uihelp/releases).
 
 1. Unzip
 2. Run `ComfyUIHelp.exe`

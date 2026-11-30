@@ -2,7 +2,7 @@
   <h1>ComfyUIHelp</h1>
   <p>
     <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
-    <a href="changelog.md"><img alt="Version" src="https://img.shields.io/badge/version-1.5-blue.svg"></a>
+    <a href="changelog.md"><img alt="Version" src="https://img.shields.io/badge/version-2.0-blue.svg"></a>
     <a href="https://github.com/comfyanonymous/ComfyUI"><img alt="ComfyUI" src="https://img.shields.io/badge/ComfyUI-Desktop-00b894.svg"></a>
     <a href="https://www.python.org/"><img alt="Python" src="https://img.shields.io/badge/Python-%3E%3D3.10-3776AB.svg"></a>
     <a href="https://gitee.com/odinsam/comfy-uihelp"><img alt="Gitee" src="https://img.shields.io/badge/Gitee-comfy--uihelp-C71D23.svg"></a>
@@ -16,7 +16,7 @@
     同时管理 <code>custom_nodes</code> 节点包、这份安装的 pip 包，以及 Comfy Desktop 的稳定版。
   </p>
   <p>
-    <b>版本：</b> 1.5 ·
+    <b>版本：</b> 2.0 ·
     <b>系统：</b> Windows x64 ·
     <b>主仓库：</b> <a href="https://gitee.com/odinsam/comfy-uihelp">Gitee</a>
   </p>
@@ -42,7 +42,7 @@
 
 ## 安装
 
-到 [发行版](https://gitee.com/odinsam/comfy-uihelp/releases) 下载 `ComfyUIHelp-1.5-win.zip`。
+到 [发行版](https://gitee.com/odinsam/comfy-uihelp/releases) 下载 `ComfyUIHelp-2.0-win.zip`。
 
 1. 解压
 2. 双击 `ComfyUIHelp.exe`

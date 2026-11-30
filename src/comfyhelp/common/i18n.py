@@ -86,7 +86,9 @@ _EN: dict[str, str] = {
         "for example SDXL/checkpoints/pony/xxx.safetensors. shared/type/filename is for the shared folder. "
         "An old type folder name is rewritten to the current one."
     ),
-    "关于正文": "ComfyUIHelp {version}\nRename models, check missing models, and share workflows.",
+    "ComfyUIHelp {version}\n用短名管理模型，检查缺少的模型，分享工作流时还原原文件名。": (
+        "ComfyUIHelp {version}\nRename models, check missing models, and share workflows."
+    ),
     "请先在设置中配置 models 目录": "Set the models folder in Settings first",
     "未从 folder_paths.py 读到模型目录，请检查 models 目录": "No model folders were read from folder_paths.py. Check the models folder.",
     "首次运行设置": "First-run setup",
@@ -239,7 +241,9 @@ _ZH_TW: dict[str, str] = {
     "拖入只读取文件名。修改名以官方类型名开头，例如 checkpoints/pony/xxx.safetensors。文件进入内部 models 的该类型目录。旧目录名会改写到现用目录。": "拖入只讀取檔名。修改名以官方類型名開頭，例如 checkpoints/pony/xxx.safetensors。檔案進入內部 models 的該類型目錄。舊目錄名會改寫到現用目錄。",
     "官方结构：修改名以官方类型名开头，例如 checkpoints/pony/xxx.safetensors。文件进入外部库根上的该类型目录。": "官方結構：修改名以官方類型名開頭，例如 checkpoints/pony/xxx.safetensors。檔案進入外部庫根上的該類型目錄。",
     "comfyHelp：修改名从库根写起，必须是 架构名/官方类型名/后续路径，例如 SDXL/checkpoints/pony/xxx.safetensors。shared/类型/文件名 用于共享目录。旧目录名写在类型那一段时，会改写到现用目录。": "comfyHelp：修改名從庫根寫起，必須是 架構名/官方類型名/後續路徑，例如 SDXL/checkpoints/pony/xxx.safetensors。shared/類型/檔名 用於共享目錄。舊目錄名寫在類型那一段時，會改寫到現用目錄。",
-    "关于正文": "ComfyUIHelp {version}\nComfyUI 模型改名映射、缺少模型檢查與工作流分享工具",
+    "ComfyUIHelp {version}\n用短名管理模型，检查缺少的模型，分享工作流时还原原文件名。": (
+        "ComfyUIHelp {version}\n用短名管理模型，檢查缺少的模型，分享工作流時還原原檔名。"
+    ),
     "请先在设置中配置 models 目录": "請先在設定中配置 models 目錄",
     "未从 folder_paths.py 读到模型目录，请检查 models 目录": "未從 folder_paths.py 讀到模型目錄，請檢查 models 目錄",
     "首次运行设置": "初次執行設定",

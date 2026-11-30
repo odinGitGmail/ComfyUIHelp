@@ -500,7 +500,9 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             t("关于"),
-            t("关于正文").format(version=__version__),
+            t("ComfyUIHelp {version}\n用短名管理模型，检查缺少的模型，分享工作流时还原原文件名。").format(
+                version=__version__
+            ),
         )
 
     def open_theme_settings(self) -> None:
