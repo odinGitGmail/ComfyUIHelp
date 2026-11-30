@@ -103,20 +103,25 @@ _EN: dict[str, str] = {
     ),
     "下载目录": "Download folder",
     "models 目录": "models folder",
+    "ComfyUI 目录": "ComfyUI folder",
     "分享工作流目录": "Shared workflows folder",
     "output 路径": "output path",
     "浏览…": "Browse…",
     "选择目录": "Choose folder",
     "选择 models 目录": "Choose models folder",
+    "选择 ComfyUI 目录": "Choose ComfyUI folder",
     "选择 output 目录": "Choose output folder",
     "添加外部库…": "Add external library…",
     "从列表移除": "Remove from list",
     "外部模型库": "External libraries",
-    "每条外部库添加时选定结构，确定后路径和结构不能再改。ComfyUI 自己的下载仍进内部 models。output 路径可以留空；填写后会写入 Comfy Desktop 的输出目录，重启桌面版后生效。": (
+    "每条外部库添加时选定结构，确定后路径和结构不能再改。ComfyUI 自己的下载仍进内部 models。ComfyUI 目录、分享工作流目录和 output 路径可以留空。ComfyUI 目录必须是 Comfy Desktop.exe 所在目录。浏览只能选择这个程序，保存的是它所在的目录。output 路径填写后会写入 Comfy Desktop 的输出目录，重启桌面版后生效。": (
         "Each external library chooses a layout when added. The path and layout cannot be changed later. "
-        "ComfyUI's own downloads still go to internal models. The output path can be left empty. "
-        "If set, it is written to Comfy Desktop and applies after you restart the desktop app."
+        "ComfyUI's own downloads still go to internal models. The ComfyUI folder, shared workflows folder, and output path can be left empty. "
+        "The ComfyUI folder must contain Comfy Desktop.exe. Browse can only select that program, and the folder it is in is saved. "
+        "If the output path is set, it is written to Comfy Desktop and applies after you restart the desktop app."
     ),
+    "选择 Comfy Desktop.exe": "Choose Comfy Desktop.exe",
+    "只能选择 Comfy Desktop.exe。": "You can only choose Comfy Desktop.exe.",
     "这些颜色写入主题脚本。custom_nodes 里已经有 ComfyUI-GlobalBorders 时，确定会把该目录覆盖过去。还没有时不新建，用菜单「扩展 → comfy自定制 → 导入」。覆盖后要重启 ComfyUI。": (
         "These colors are written to the theme script. If custom_nodes already has ComfyUI-GlobalBorders, "
         "OK overwrites that folder. If it does not, nothing is created; use Extensions → Comfy customization → Import. "
@@ -133,6 +138,9 @@ _EN: dict[str, str] = {
     "分组标题": "Group title",
     "官方": "Official",
     "请填写下载目录和 models 目录。分享工作流目录和 output 路径可以留空。": "Fill in the download folder and the models folder. The shared workflows folder and output path can be left empty.",
+    "请填写下载目录和 models 目录。ComfyUI 目录、分享工作流目录和 output 路径可以留空。": "Fill in the download folder and the models folder. The ComfyUI folder, shared workflows folder, and output path can be left empty.",
+    "ComfyUI 目录必须是 Comfy Desktop.exe 所在目录。": "The ComfyUI folder must be the folder that contains Comfy Desktop.exe.",
+    "启动 ComfyUI": "Start ComfyUI",
     "已安装": "Installed",
     "安装新扩展": "Install extensions",
     "搜索安装": "Search and install",
@@ -165,7 +173,7 @@ _EN: dict[str, str] = {
     "解释器：": "Interpreter: ",
     "搜索已安装插件…": "Filter installed plugins…",
     "筛选已安装的包…": "Filter installed packages…",
-    "在 GitHub 上搜索仓库名或说明，输入超过 1 个字母即开始": "Search GitHub by name or description. Typing more than one letter starts the search.",
+    "在 GitHub 上搜索仓库名、说明或作者。只列出节点包，输入超过 1 个字母即开始": "Search GitHub by name, description, or author. Only node packs are listed. Typing more than one letter starts the search.",
     "GitHub 仓库地址，例如 https://github.com/owner/repo": "GitHub repository URL, for example https://github.com/owner/repo",
     "包名，例如 numba 或 numba==0.60.0": "Package name, for example numba or numba==0.60.0",
     "位置": "Location",
@@ -244,16 +252,20 @@ _ZH_TW: dict[str, str] = {
     "界面语言。点确定后主窗口立即切换。已经打开的其他窗口要重新打开。": "介面語言。按下確定後主視窗立刻切換。已經開啟的其他視窗要重新開啟。",
     "下载目录": "下載目錄",
     "models 目录": "models 目錄",
+    "ComfyUI 目录": "ComfyUI 目錄",
     "分享工作流目录": "分享工作流目錄",
     "output 路径": "output 路徑",
     "浏览…": "瀏覽…",
     "选择目录": "選擇目錄",
     "选择 models 目录": "選擇 models 目錄",
+    "选择 ComfyUI 目录": "選擇 ComfyUI 目錄",
     "选择 output 目录": "選擇 output 目錄",
     "添加外部库…": "新增外部庫…",
     "从列表移除": "從清單移除",
     "外部模型库": "外部模型庫",
-    "每条外部库添加时选定结构，确定后路径和结构不能再改。ComfyUI 自己的下载仍进内部 models。output 路径可以留空；填写后会写入 Comfy Desktop 的输出目录，重启桌面版后生效。": "每條外部庫新增時選定結構，確定後路徑和結構不能再改。ComfyUI 自己的下載仍進內部 models。output 路徑可以留空；填寫後會寫入 Comfy Desktop 的輸出目錄，重新啟動桌面版後生效。",
+    "每条外部库添加时选定结构，确定后路径和结构不能再改。ComfyUI 自己的下载仍进内部 models。ComfyUI 目录、分享工作流目录和 output 路径可以留空。ComfyUI 目录必须是 Comfy Desktop.exe 所在目录。浏览只能选择这个程序，保存的是它所在的目录。output 路径填写后会写入 Comfy Desktop 的输出目录，重启桌面版后生效。": "每條外部庫新增時選定結構，確定後路徑和結構不能再改。ComfyUI 自己的下載仍進內部 models。ComfyUI 目錄、分享工作流目錄和 output 路徑可以留空。ComfyUI 目錄必須是 Comfy Desktop.exe 所在目錄。瀏覽只能選擇這個程式，保存的是它所在的目錄。output 路徑填寫後會寫入 Comfy Desktop 的輸出目錄，重新啟動桌面版後生效。",
+    "选择 Comfy Desktop.exe": "選擇 Comfy Desktop.exe",
+    "只能选择 Comfy Desktop.exe。": "只能選擇 Comfy Desktop.exe。",
     "这些颜色写入主题脚本。custom_nodes 里已经有 ComfyUI-GlobalBorders 时，确定会把该目录覆盖过去。还没有时不新建，用菜单「扩展 → comfy自定制 → 导入」。覆盖后要重启 ComfyUI。": "這些顏色寫入主題腳本。custom_nodes 裡已經有 ComfyUI-GlobalBorders 時，確定會把該目錄覆蓋過去。還沒有時不新建，用選單「擴充 → Comfy 自訂 → 匯入」。覆蓋後要重新啟動 ComfyUI。",
     "边框": "邊框",
     "文本": "文字",
@@ -266,6 +278,9 @@ _ZH_TW: dict[str, str] = {
     "分组标题": "群組標題",
     "官方": "官方",
     "请填写下载目录和 models 目录。分享工作流目录和 output 路径可以留空。": "請填寫下載目錄和 models 目錄。分享工作流目錄和 output 路徑可以留空。",
+    "请填写下载目录和 models 目录。ComfyUI 目录、分享工作流目录和 output 路径可以留空。": "請填寫下載目錄和 models 目錄。ComfyUI 目錄、分享工作流目錄和 output 路徑可以留空。",
+    "ComfyUI 目录必须是 Comfy Desktop.exe 所在目录。": "ComfyUI 目錄必須是 Comfy Desktop.exe 所在目錄。",
+    "启动 ComfyUI": "啟動 ComfyUI",
     "已安装": "已安裝",
     "安装新扩展": "安裝新擴充",
     "搜索安装": "搜尋安裝",
@@ -298,7 +313,7 @@ _ZH_TW: dict[str, str] = {
     "解释器：": "解譯器：",
     "搜索已安装插件…": "篩選已安裝外掛…",
     "筛选已安装的包…": "篩選已安裝的套件…",
-    "在 GitHub 上搜索仓库名或说明，输入超过 1 个字母即开始": "在 GitHub 上搜尋倉庫名稱或說明，輸入超過 1 個字母即開始",
+    "在 GitHub 上搜索仓库名、说明或作者。只列出节点包，输入超过 1 个字母即开始": "在 GitHub 上搜尋倉庫名稱、說明或作者。只列出節點包，輸入超過 1 個字母即開始",
     "GitHub 仓库地址，例如 https://github.com/owner/repo": "GitHub 倉庫位址，例如 https://github.com/owner/repo",
     "包名，例如 numba 或 numba==0.60.0": "套件名稱，例如 numba 或 numba==0.60.0",
     "位置": "位置",

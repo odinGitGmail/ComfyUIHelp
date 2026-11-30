@@ -20,6 +20,7 @@ class AppSettings:
     comfyui_root: str = ""
     output_dir: str = ""
     language: str = "zh-CN"
+    comfyui_launch_dir: str = ""
 
     def is_complete(self) -> bool:
         return bool(self.download_dir and self.comfyui_dir)
@@ -59,6 +60,7 @@ def load_settings() -> AppSettings:
         comfyui_root=str(data.get("comfyui_root", "") or ""),
         output_dir=str(data.get("output_dir", "") or ""),
         language=normalize_language(str(data.get("language", "") or "")),
+        comfyui_launch_dir=str(data.get("comfyui_launch_dir", "") or ""),
     )
     derived = _derived_root(settings.comfyui_dir)
     if settings.comfyui_dir.strip() and settings.comfyui_root != derived:

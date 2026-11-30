@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -26,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .comfy_update.comfyui_update import DESKTOP_EXE_NAME, desktop_exe, desktop_exe_dialog_start
 from .common.config import AppSettings
 from .common.desktop_output import write_desktop_output_dir
 from .common.i18n import LANGUAGE_CHOICES, t
@@ -129,6 +132,7 @@ class SettingsDialog(QDialog):
             external_models_dir=legacy,
             output_dir=self.output_edit.text().strip(),
             language=str(self.language_combo.currentData() or "zh-CN"),
+            comfyui_launch_dir=self.launch_edit.text().strip(),
         )
 
     def result_logs(self) -> list[str]:
@@ -234,6 +238,7 @@ class SettingsDialog(QDialog):
         self._section_title(layout, t("路径管理"))
         self.download_edit = QLineEdit(self._settings.download_dir)
         self.comfyui_edit = QLineEdit(self._settings.comfyui_dir)
+        self.launch_edit = QLineEdit(self._settings.comfyui_launch_dir)
         self.share_edit = QLineEdit(self._settings.share_dir)
         self.output_edit = QLineEdit(self._settings.output_dir)
 
@@ -241,6 +246,7 @@ class SettingsDialog(QDialog):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.addRow(t("下载目录"), self._row_with_browse(self.download_edit))
         form.addRow(t("models 目录"), self._row_with_browse(self.comfyui_edit, t("选择 models 目录")))
+        form.addRow(t("ComfyUI 目录"), self._row_with_browse(self.launch_edit, on_browse=self._browse_desktop_exe))
         form.addRow(t("分享工作流目录"), self._row_with_browse(self.share_edit))
         form.addRow(t("output 路径"), self._row_with_browse(self.output_edit, t("选择 output 目录")))
 
@@ -264,7 +270,9 @@ class SettingsDialog(QDialog):
         tip = self._wrap(
             t(
                 "每条外部库添加时选定结构，确定后路径和结构不能再改。ComfyUI 自己的下载仍进内部 models。"
-                "output 路径可以留空；填写后会写入 Comfy Desktop 的输出目录，重启桌面版后生效。"
+                "ComfyUI 目录、分享工作流目录和 output 路径可以留空。"
+                "ComfyUI 目录必须是 Comfy Desktop.exe 所在目录。浏览只能选择这个程序，保存的是它所在的目录。"
+                "output 路径填写后会写入 Comfy Desktop 的输出目录，重启桌面版后生效。"
             )
         )
         self.legacy_label = QLabel(legacy_text)
@@ -341,14 +349,17 @@ class SettingsDialog(QDialog):
         label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         return label
 
-    def _row_with_browse(self, edit: QLineEdit, title: str = ""):
+    def _row_with_browse(self, edit: QLineEdit, title: str = "", on_browse=None):
         edit.setMinimumWidth(0)
         edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         row = QHBoxLayout()
         row.addWidget(edit, stretch=1)
         btn = QPushButton(t("浏览…"))
         btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        btn.clicked.connect(lambda _checked=False, caption=title or t("选择目录"): self._browse(edit, caption))
+        if on_browse is None:
+            btn.clicked.connect(lambda _checked=False, caption=title or t("选择目录"): self._browse(edit, caption))
+        else:
+            btn.clicked.connect(on_browse)
         row.addWidget(btn)
         return row
 
@@ -357,6 +368,22 @@ class SettingsDialog(QDialog):
         path = QFileDialog.getExistingDirectory(self, title, start)
         if path:
             edit.setText(path)
+
+    def _browse_desktop_exe(self) -> None:
+        start = desktop_exe_dialog_start(self.launch_edit.text())
+        path, _selected = QFileDialog.getOpenFileName(
+            self,
+            t("选择 Comfy Desktop.exe"),
+            start,
+            f"{DESKTOP_EXE_NAME} ({DESKTOP_EXE_NAME})",
+        )
+        if not path:
+            return
+        chosen = Path(path)
+        if chosen.name != DESKTOP_EXE_NAME:
+            QMessageBox.warning(self, t("提示"), t("只能选择 Comfy Desktop.exe。"))
+            return
+        self.launch_edit.setText(str(chosen.parent))
 
     def _reload_library_list(self) -> None:
         self.library_list.clear()
@@ -439,8 +466,21 @@ class SettingsDialog(QDialog):
 
     def _on_accept(self) -> None:
         result = self.result_settings()
+        launch_dir = result.comfyui_launch_dir.strip()
+        if launch_dir and not desktop_exe(launch_dir).is_file():
+            QMessageBox.warning(
+                self,
+                t("提示"),
+                t("ComfyUI 目录必须是 Comfy Desktop.exe 所在目录。"),
+            )
+            self.nav.setCurrentRow(1)
+            return
         if not result.is_complete():
-            QMessageBox.warning(self, t("提示"), t("请填写下载目录和 models 目录。分享工作流目录和 output 路径可以留空。"))
+            QMessageBox.warning(
+                self,
+                t("提示"),
+                t("请填写下载目录和 models 目录。ComfyUI 目录、分享工作流目录和 output 路径可以留空。"),
+            )
             self.nav.setCurrentRow(1)
             return
         if self._theme_ready:

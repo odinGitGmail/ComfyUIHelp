@@ -459,7 +459,26 @@ def github_releases(full_name: str) -> list[tuple[str, str]]:
     return found
 
 
-def search_github(query: str, limit: int = 20) -> list[GithubRepo]:
+_NODE_MARKERS = ("NODE_CLASS_MAPPINGS", "comfy_entrypoint")
+
+
+def _init_py_is_node_pack(full_name: str, branch: str) -> bool:
+    """读默认分支的 __init__.py。有节点标记才算节点包，不必 clone。"""
+    if not full_name or not branch or "/" not in full_name:
+        return False
+    url = f"https://raw.githubusercontent.com/{full_name}/{branch}/__init__.py"
+    req = urllib.request.Request(url, headers={"User-Agent": "ComfyUIHelp"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError:
+        return False
+    except (urllib.error.URLError, TimeoutError):
+        return False
+    return any(marker in text for marker in _NODE_MARKERS)
+
+
+def search_github(query: str, limit: int = 20, should_stop=None) -> list[GithubRepo]:
     text = query.strip()
     if not text:
         return []
@@ -487,9 +506,14 @@ def search_github(query: str, limit: int = 20) -> list[GithubRepo]:
     for item in items:
         if not isinstance(item, dict):
             continue
+        if should_stop is not None and should_stop():
+            break
         full_name = str(item.get("full_name") or "")
         clone_url = str(item.get("clone_url") or "")
+        branch = str(item.get("default_branch") or "")
         if not full_name or not clone_url:
+            continue
+        if not _init_py_is_node_pack(full_name, branch):
             continue
         found.append(
             GithubRepo(

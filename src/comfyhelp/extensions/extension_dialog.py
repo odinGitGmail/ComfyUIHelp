@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..comfy_update.comfyui_update import launch_comfyui
+from ..common.config import load_settings
 from ..common.i18n import t
 from ..common.table_sort import SORT_ROLE, SortKeyItem, enable_header_sort, resort_table
 from .extension_manager import (
@@ -55,6 +57,7 @@ from .extension_manager import (
     save_extension_cache,
     search_github,
     set_enabled,
+    stop_git,
     uninstall,
     update_repo,
 )
@@ -147,7 +150,7 @@ class _SearchWorker(QThread):
 
     def run(self) -> None:
         try:
-            self.finished_ok.emit(search_github(self._query))
+            self.finished_ok.emit(search_github(self._query, should_stop=self.isInterruptionRequested))
         except RuntimeError as exc:
             self.finished_err.emit(str(exc))
 
@@ -166,7 +169,7 @@ class _CompareWorker(QThread):
             if self.isInterruptionRequested():
                 return
             try:
-                repos = search_github(name, limit=10)
+                repos = search_github(name, limit=10, should_stop=self.isInterruptionRequested)
             except RuntimeError as exc:
                 self.finished_err.emit(str(exc))
                 return
@@ -285,7 +288,7 @@ class _BatchSearchWorker(QThread):
                 self.one.emit(index, [], stop_reason)
                 continue
             try:
-                repos = search_github(name, limit=15)
+                repos = search_github(name, limit=15, should_stop=self.isInterruptionRequested)
                 self.one.emit(index, repos, "")
             except RuntimeError as exc:
                 message = str(exc)
@@ -375,6 +378,7 @@ class ExtensionDialog(QDialog):
         self._stars: _StarWorker | None = None
         self._star_token = 0
         self._star_note = ""
+        self._star_follow_all = True
         self._search_again = False
         self._search_token = 0
         self._search_timer = QTimer(self)
@@ -397,7 +401,8 @@ class ExtensionDialog(QDialog):
             "启用、安装、更新或切换版本之后，要重启 ComfyUI 才会生效。"
             "没有配置文件时，打开窗口会检查并写入。已有配置则直接显示，点「检查更新」才重新查询并更新配置。"
             "版本号为黄色表示配置里的安装版本和服务器版本不一致。"
-            "检查更新和一键更新处理全部扩展。每一行的切换版本、卸载只处理这一行。"
+            "检查更新只处理当前列表里显示的扩展。正在检查时再点一次，会停掉剩下的，只查当前列表。"
+            "一键更新处理全部可更新的扩展。每一行的切换版本、卸载只处理这一行。"
         )
         tip.setWordWrap(True)
         self.path_label = QLabel(f"{t('节点目录：')}{self._root}")
@@ -466,6 +471,9 @@ class ExtensionDialog(QDialog):
         self.btn_update_all = QPushButton(t("一键更新"))
         self.btn_update_all.clicked.connect(self._update_all)
         bottom.addWidget(self.btn_update_all)
+        self.btn_launch = QPushButton(t("启动 ComfyUI"))
+        self.btn_launch.clicked.connect(self._launch_comfyui)
+        bottom.addWidget(self.btn_launch)
         layout.addLayout(bottom)
         return page
 
@@ -474,7 +482,7 @@ class ExtensionDialog(QDialog):
         layout = QVBoxLayout(page)
         row = QHBoxLayout()
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText(t("在 GitHub 上搜索仓库名或说明，输入超过 1 个字母即开始"))
+        self.search_edit.setPlaceholderText(t("在 GitHub 上搜索仓库名、说明或作者。只列出节点包，输入超过 1 个字母即开始"))
         self.search_edit.textChanged.connect(self._schedule_search)
         self.search_edit.returnPressed.connect(self._start_search)
         row.addWidget(self.search_edit, stretch=1)
@@ -648,7 +656,15 @@ class ExtensionDialog(QDialog):
         return cell
 
     def _start_star_fetch(self) -> None:
+        self._star_follow_all = True
         self._refresh_stars(self._items, force=False)
+
+    def _stop_listed_check(self) -> None:
+        if self._remote is not None and self._remote.isRunning():
+            self._remote.requestInterruption()
+        if self._stars is not None and self._stars.isRunning():
+            self._stars.requestInterruption()
+        stop_git()
 
     def _refresh_stars(self, items: list[ExtensionInfo], *, force: bool) -> None:
         pending = [item for item in items if item.remote and (force or item.stars is None)]
@@ -697,7 +713,7 @@ class ExtensionDialog(QDialog):
         if failed:
             return
         self._star_note = ""
-        if any(item.stars is None and item.remote for item in self._items):
+        if self._star_follow_all and any(item.stars is None and item.remote for item in self._items):
             self._start_star_fetch()
 
     def _status_after_check(self, extra: str = "") -> str:
@@ -724,6 +740,16 @@ class ExtensionDialog(QDialog):
             name = self.table.item(row, 1)
             shown = not key or (name is not None and key in name.text().lower())
             self.table.setRowHidden(row, not shown)
+
+    def _visible_items(self) -> list[ExtensionInfo]:
+        found: list[ExtensionInfo] = []
+        for row in range(self.table.rowCount()):
+            if self.table.isRowHidden(row):
+                continue
+            item = self._item_of(self._path_at(row))
+            if item is not None:
+                found.append(item)
+        return found
 
     def _path_at(self, row: int) -> Path:
         if row < 0:
@@ -797,14 +823,14 @@ class ExtensionDialog(QDialog):
         self.status.setText(self._status_after_check(self._star_note))
 
     def _check_updates(self) -> None:
-        if self._remote is not None and self._remote.isRunning():
-            return
-        targets = [item for item in self._items if item.is_git]
+        targets = [item for item in self._visible_items() if item.is_git]
         if not targets:
-            QMessageBox.information(self, "检查更新", "没有可检查的 git 扩展。")
+            QMessageBox.information(self, "检查更新", "当前列表里没有可检查的 git 扩展。")
             return
+        self._stop_listed_check()
         self.btn_check.setEnabled(False)
         self._star_note = ""
+        self._star_follow_all = False
         self.status.setText(f"正在检查 {len(targets)} 个扩展，并同步 Star…")
         self._scan_id += 1
         self._start_remote_check(self._scan_id, targets)
@@ -906,6 +932,13 @@ class ExtensionDialog(QDialog):
         self.status.setText(message)
         QMessageBox.warning(self, "提示", message)
 
+    def _launch_comfyui(self) -> None:
+        ok, message = launch_comfyui(load_settings().comfyui_launch_dir)
+        if ok:
+            self.status.setText(message)
+            return
+        QMessageBox.warning(self, t("启动 ComfyUI"), message)
+
     def _update_all(self) -> None:
         if self._update and self._update.isRunning():
             return
@@ -953,13 +986,14 @@ class ExtensionDialog(QDialog):
         if len(query) <= 1:
             return
         if self._search and self._search.isRunning():
+            self._search.requestInterruption()
             self._search_again = True
             return
         self._search_again = False
         self._search_token += 1
         token = self._search_token
         self.btn_search.setEnabled(False)
-        self.status.setText(f"正在搜索 GitHub：{query}")
+        self.status.setText(f"正在搜索 GitHub，并确认是不是节点包：{query}")
         self._search = _SearchWorker(query)
         self._search.finished_ok.connect(lambda repos, mark=token: self._show_repos(repos, mark))
         self._search.finished_err.connect(lambda message, mark=token: self._search_failed(message, mark))
@@ -975,7 +1009,11 @@ class ExtensionDialog(QDialog):
             return
         rows = [repo for repo in repos if isinstance(repo, GithubRepo)]
         self._fill_search_rows(rows, resort=True)
-        self.status.setText(f"GitHub 返回 {self.search_table.rowCount()} 个仓库")
+        count = self.search_table.rowCount()
+        if count:
+            self.status.setText(f"找到 {count} 个节点包。不是节点包的仓库没有显示。")
+        else:
+            self.status.setText("没有找到节点包。不是节点包的仓库没有显示。")
 
     def _fill_search_rows(self, repos: list[GithubRepo], *, resort: bool) -> None:
         self.search_table.setRowCount(0)

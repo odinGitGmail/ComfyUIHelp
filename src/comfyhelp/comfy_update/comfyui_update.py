@@ -346,6 +346,74 @@ def _torch_constraint(install_parent: Path) -> tuple[str, str]:
     return extra_index, text
 
 
+DESKTOP_EXE_NAME = "Comfy Desktop.exe"
+
+
+def desktop_exe(directory: str) -> Path:
+    return Path(directory.strip()) / DESKTOP_EXE_NAME
+
+
+def desktop_exe_dialog_start(current: str) -> str:
+    """浏览时优先打开已经选对的目录，否则打开开始菜单里 Comfy Desktop 的目录。"""
+    text = current.strip()
+    if text and desktop_exe(text).is_file():
+        return str(desktop_exe(text).parent)
+    found = _start_menu_desktop_exe()
+    if found:
+        return str(found.parent)
+    return text
+
+
+def _start_menu_desktop_exe() -> Path | None:
+    if not sys.platform.startswith("win"):
+        return None
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata:
+        return None
+    shortcut = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Comfy Desktop.lnk"
+    if not shortcut.is_file():
+        return None
+    try:
+        data = shortcut.read_bytes()
+    except OSError:
+        return None
+    needle = DESKTOP_EXE_NAME.encode("utf-16le")
+    index = data.find(needle)
+    if index < 0:
+        return None
+    start = index
+    while start >= 2 and data[start - 2:start] != b"\x00\x00":
+        start -= 2
+    text = data[start:index + len(needle)].decode("utf-16le", errors="ignore").strip("\x00")
+    path = Path(text)
+    if path.is_file() and path.name == DESKTOP_EXE_NAME:
+        return path
+    return None
+
+
+def launch_comfyui(directory: str) -> tuple[bool, str]:
+    """运行该目录下的 Comfy Desktop.exe。不随本程序退出。"""
+    if not str(directory).strip():
+        return False, "请先在设置的路径管理里填写 ComfyUI 目录。这个目录必须是 Comfy Desktop.exe 所在目录。"
+    exe = desktop_exe(directory)
+    if not exe.is_file():
+        return False, f"这个目录里没有 {DESKTOP_EXE_NAME}：{exe.parent}"
+    command = [str(exe)]
+    try:
+        if sys.platform.startswith("win"):
+            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+            try:
+                subprocess.Popen(command, cwd=str(exe.parent), creationflags=flags | breakaway)
+            except OSError:
+                subprocess.Popen(command, cwd=str(exe.parent), creationflags=flags)
+        else:
+            subprocess.Popen(command, cwd=str(exe.parent), start_new_session=True)
+    except OSError as exc:
+        return False, str(exc)
+    return True, f"已启动 {exe}"
+
+
 def _venv_python(root: Path) -> Path | None:
     candidates = (
         root / ".venv" / "Scripts" / "python.exe",

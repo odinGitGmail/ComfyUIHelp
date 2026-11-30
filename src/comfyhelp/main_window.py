@@ -521,7 +521,7 @@ class MainWindow(QMainWindow):
             if previous.strip() != self.settings.comfyui_dir.strip():
                 self.log(
                     f"models 目录已保存为 {self.settings.comfyui_dir}。"
-                    f"ComfyUI 目录为 {self.settings.comfyui_root}。本程序不用重启。"
+                    f"由 models 推出的代码根目录为 {self.settings.comfyui_root}。本程序不用重启。"
                 )
             self._update_status()
             self.local = load_local()
